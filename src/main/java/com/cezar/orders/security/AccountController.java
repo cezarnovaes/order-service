@@ -7,6 +7,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -30,7 +31,7 @@ class AccountController {
         this.passwords = passwords;
     }
 
-    /** BCrypt reads only the first 72 bytes, hence the odd maximum. */
+    /** BCrypt accepts at most 72 bytes, hence the odd maximum. */
     record NewAccount(@NotBlank @Email @Size(max = 254) String email, @NotBlank @Size(min = 8, max = 72) String password) {
 
         @Override
@@ -43,6 +44,9 @@ class AccountController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     void signUp(@Valid @RequestBody NewAccount body) {
+        if (body.password().getBytes(StandardCharsets.UTF_8).length > 72) { // @Size counts characters, and "é" is two bytes
+            throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "The password is too long");
+        }
         int created = jdbc.sql("""
                         insert into accounts (email, password_hash, role) values (:email, :hash, 'CUSTOMER')
                         on conflict do nothing""")
