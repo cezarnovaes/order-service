@@ -82,7 +82,7 @@ resource "aws_cloudfront_distribution" "main" {
 
   origin {
     origin_id   = "app"
-    domain_name = aws_instance.app.public_dns
+    domain_name = aws_eip.app.public_dns
     custom_origin_config {
       http_port              = 8080
       https_port             = 443

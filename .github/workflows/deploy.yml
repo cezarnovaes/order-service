@@ -19,10 +19,10 @@ concurrency: deploy
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment: production
     steps:
-      - uses: aws-actions/configure-aws-credentials@v5
+      - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
@@ -34,7 +34,11 @@ jobs:
           [[ "$TAG" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Invalid tag"; exit 1; }
           command=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
             --parameters "commands=[\"/opt/order-service/deploy.sh $TAG\"]" --query Command.CommandId --output text)
-          aws ssm wait command-executed --command-id "$command" --instance-id "$INSTANCE" || true
+          for _ in $(seq 80); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$INSTANCE" --query Status --output text)
+            case "$status" in Pending|InProgress|Delayed) ;; *) break ;; esac
+          done
           aws ssm get-command-invocation --command-id "$command" --instance-id "$INSTANCE" \
-            --query '[Status,StandardOutputContent,StandardErrorContent]' --output text | tee result.txt
-          grep -q '^Success' result.txt
+            --query '[StandardOutputContent,StandardErrorContent]' --output text
+          [ "$status" = Success ]

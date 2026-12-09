@@ -14,6 +14,7 @@ cat > /opt/${name}/compose.yaml <<'EOF'
 services:
   kafka:
     image: apache/kafka:4.1.0
+    mem_limit: 700m
     restart: unless-stopped
     environment:
       KAFKA_NODE_ID: 1
@@ -32,6 +33,7 @@ services:
       - kafka:/var/lib/kafka/data
   app:
     image: ghcr.io/${repository}:$${TAG}
+    mem_limit: 900m # the JVM takes 75% of this
     restart: unless-stopped
     env_file: app.env
     ports:
@@ -57,7 +59,7 @@ secret() { aws ssm get-parameter --region ${region} --with-decryption --name "/$
   for key in DB_PASSWORD JWT_SECRET PAYMENT_WEBHOOK_SECRET; do echo "$key=$(secret $key)"; done
 } > app.env
 docker compose pull app
-docker compose up --detach --wait --wait-timeout 180
+docker compose up --detach --wait --wait-timeout 600
 docker image prune --force
 EOF
 chmod 700 /opt/${name}/deploy.sh

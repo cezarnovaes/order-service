@@ -31,6 +31,12 @@ resource "aws_instance" "app" {
   tags = { Name = local.name }
 }
 
+# Without it, stopping and starting the instance would change its address under CloudFront
+resource "aws_eip" "app" {
+  domain   = "vpc"
+  instance = aws_instance.app.id
+}
+
 resource "aws_iam_role" "app" {
   name = "${local.name}-app"
   assume_role_policy = jsonencode({

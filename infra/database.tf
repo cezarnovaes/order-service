@@ -17,6 +17,11 @@ resource "aws_ssm_parameter" "secret" {
   value_wo_version = var.secrets_version
 }
 
+# Read back from the parameter, so that the database and the application can never disagree about it
+ephemeral "aws_ssm_parameter" "db_password" {
+  arn = aws_ssm_parameter.secret["DB_PASSWORD"].arn
+}
+
 resource "aws_db_subnet_group" "main" {
   name       = local.name
   subnet_ids = aws_subnet.private[*].id
@@ -32,7 +37,7 @@ resource "aws_db_instance" "main" {
   storage_encrypted          = true
   db_name                    = "orders"
   username                   = "orders"
-  password_wo                = ephemeral.random_password.secret["DB_PASSWORD"].result
+  password_wo                = ephemeral.aws_ssm_parameter.db_password.value
   password_wo_version        = var.secrets_version
   db_subnet_group_name       = aws_db_subnet_group.main.name
   vpc_security_group_ids     = [aws_security_group.database.id]
