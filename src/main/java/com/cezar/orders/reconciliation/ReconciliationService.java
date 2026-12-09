@@ -20,7 +20,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class ReconciliationService {
 
-    private static final int BATCH_SIZE = 1000;
 
     enum Kind {
         /** The gateway settled a charge we never heard of: a webhook was lost. */
@@ -29,10 +28,12 @@ class ReconciliationService {
         MISSING_IN_SETTLEMENT,
         AMOUNT_MISMATCH,
         /** Settled, but we could not apply it to an order: the customer must be refunded. */
-        REFUND_DUE
+        REFUND_DUE,
+        /** The same charge in the files of two different periods: we were paid twice, or will be asked for it back. */
+        SETTLED_TWICE
     }
 
-    record Discrepancy(String gatewayReference, UUID orderId, Kind kind, BigDecimal recordedAmount, BigDecimal settledAmount) {
+    record Discrepancy(long id, String gatewayReference, UUID orderId, Kind kind, BigDecimal recordedAmount, BigDecimal settledAmount) {
     }
 
     record Run(long id, Instant from, Instant to, int lines, int discrepancyCount, List<Discrepancy> discrepancies) {
@@ -69,12 +70,12 @@ class ReconciliationService {
         } else {
             jdbc.sql("delete from settlement_discrepancies where run_id = :run").param("run", runId).update();
         }
-        compare(runId, from, to);
-        return get(runId);
+        compare(runId);
+        return get(runId, 0);
     }
 
     @Transactional(readOnly = true)
-    Run get(long runId) {
+    Run get(long runId, long after) {
         record Header(Instant from, Instant to, int lines) {
         }
         Header header = jdbc.sql("select period_from, period_to, line_count from settlement_runs where id = :id")
@@ -87,11 +88,12 @@ class ReconciliationService {
                 .query(Integer.class)
                 .single();
         List<Discrepancy> found = jdbc.sql("""
-                        select gateway_reference, order_id, kind, recorded_amount, settled_amount
-                        from settlement_discrepancies where run_id = :id order by kind, gateway_reference limit 500""")
+                        select id, gateway_reference, order_id, kind, recorded_amount, settled_amount
+                        from settlement_discrepancies where run_id = :id and id > :after order by id limit 500""")
                 .param("id", runId)
-                .query((rs, n) -> new Discrepancy(rs.getString(1), rs.getObject(2, UUID.class), Kind.valueOf(rs.getString(3)),
-                        rs.getBigDecimal(4), rs.getBigDecimal(5)))
+                .param("after", after)
+                .query((rs, n) -> new Discrepancy(rs.getLong(1), rs.getString(2), rs.getObject(3, UUID.class),
+                        Kind.valueOf(rs.getString(4)), rs.getBigDecimal(5), rs.getBigDecimal(6)))
                 .list();
         return new Run(runId, header.from(), header.to(), header.lines(), count, found);
     }
@@ -110,37 +112,40 @@ class ReconciliationService {
 
     private void load(long runId, List<SettlementFile.Line> lines) {
         batch.batchUpdate("insert into settlement_lines (run_id, gateway_reference, amount) values (?, ?, ?)",
-                lines, BATCH_SIZE, (statement, line) -> {
-                    statement.setLong(1, runId);
-                    statement.setString(2, line.gatewayReference());
-                    statement.setBigDecimal(3, line.amount());
-                });
+                lines.stream().map(line -> new Object[]{runId, line.gatewayReference(), line.amount()}).toList());
     }
 
     /**
-     * The period only limits the second half. A charge made at 23:59 may be settled in the next day's file;
-     * filtering the first half too would report it as a payment we never received.
+     * Midnight is the trap: a charge made at 23:59 is often settled in the next day's file. So a line is looked up
+     * among all our payments, whatever their date, and a payment is missing only if no other day's file has it either. Files for overlapping
+     * periods are versions of each other (a corrected file), and do not count.
      */
-    private void compare(long runId, Instant from, Instant to) {
+    private void compare(long runId) {
         jdbc.sql("""
                         insert into settlement_discrepancies
                             (run_id, gateway_reference, order_id, kind, recorded_amount, settled_amount)
-                        select s.run_id, s.gateway_reference, p.order_id,
-                               case when p.id is null then 'MISSING_PAYMENT'
-                                    when p.amount <> s.amount then 'AMOUNT_MISMATCH'
-                                    else 'REFUND_DUE' end,
-                               p.amount, s.amount
+                        select s.run_id, s.gateway_reference, p.order_id, kind, p.amount, s.amount
                         from settlement_lines s
+                        join settlement_runs r on r.id = s.run_id
                         left join payments p on p.gateway_reference = s.gateway_reference
-                        where s.run_id = :run
-                          and (p.id is null or p.amount <> s.amount or p.status = 'REVIEW')
+                        cross join lateral (select case
+                            when p.id is null then 'MISSING_PAYMENT'
+                            when exists (select 1 from settlement_lines other join settlement_runs o on o.id = other.run_id
+                                         where other.gateway_reference = s.gateway_reference
+                                           and (o.period_to <= r.period_from or o.period_from >= r.period_to))
+                                then 'SETTLED_TWICE'
+                            when p.status = 'REVIEW' and p.resolved_at is null then 'REFUND_DUE'
+                            when p.amount <> s.amount then 'AMOUNT_MISMATCH'
+                        end as kind) problem
+                        where s.run_id = :run and kind is not null
                         union all
                         select r.id, p.gateway_reference, p.order_id, 'MISSING_IN_SETTLEMENT', p.amount, null
                         from settlement_runs r
                         join payments p on p.occurred_at >= r.period_from and p.occurred_at < r.period_to
                         where r.id = :run
-                          and not exists (select 1 from settlement_lines s
-                                          where s.run_id = r.id and s.gateway_reference = p.gateway_reference)""")
+                          and not exists (select 1 from settlement_lines s join settlement_runs o on o.id = s.run_id
+                                          where s.gateway_reference = p.gateway_reference
+                                            and (o.id = r.id or o.period_to <= r.period_from or o.period_from >= r.period_to))""")
                 .param("run", runId)
                 .update();
     }

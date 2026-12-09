@@ -42,9 +42,10 @@ class ReconciliationController {
         return service.reconcile(from, to, content);
     }
 
-    @Operation(summary = "Read a previous reconciliation (admin)")
+    @Operation(summary = "Read a previous reconciliation (admin)",
+            description = "Returns 500 discrepancies at a time; pass the last id as 'after' for more.")
     @GetMapping("/{id}")
-    ReconciliationService.Run get(@PathVariable long id) {
-        return service.get(id);
+    ReconciliationService.Run get(@PathVariable long id, @RequestParam(defaultValue = "0") long after) {
+        return service.get(id, after);
     }
 }

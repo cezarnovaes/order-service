@@ -25,7 +25,7 @@ final class SettlementFile {
     }
 
     static List<Line> parse(byte[] content) {
-        List<String> rows = new String(content, StandardCharsets.UTF_8).lines().toList();
+        List<String> rows = new String(content, StandardCharsets.UTF_8).replaceFirst("^\uFEFF", "").lines().toList();
         if (rows.isEmpty() || !rows.getFirst().strip().equals(HEADER)) {
             throw invalid(1, "expected the header " + HEADER);
         }

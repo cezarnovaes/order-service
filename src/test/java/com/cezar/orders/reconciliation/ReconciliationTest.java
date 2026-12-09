@@ -76,6 +76,34 @@ class ReconciliationTest extends IntegrationTest {
                 tuple(prefix + "lost", Kind.MISSING_PAYMENT));
     }
 
+    /** The same two days, but the second file is loaded first. */
+    @Test
+    void a_charge_settled_in_the_next_days_file_is_not_missing_from_its_own_day() {
+        payment("late", "10.00", "APPLIED", to.minusSeconds(60));
+        service.reconcile(to, to.plus(Duration.ofDays(1)), file("late,10.00"));
+        assertThat(service.reconcile(from, to, file()).discrepancies()).isEmpty();
+    }
+
+    @Test
+    void a_charge_settled_on_two_days_is_noticed_but_a_corrected_file_is_not_mistaken_for_one() {
+        payment("twice", "10.00", "APPLIED", from);
+        service.reconcile(from, to, file("twice,9.00"));
+        assertThat(service.reconcile(from, to, file("twice,10.00")).discrepancies()).isEmpty();
+
+        assertThat(service.reconcile(from, to, file()).discrepancies()) // corrected again: it was never settled
+                .extracting(Discrepancy::kind).containsExactly(Kind.MISSING_IN_SETTLEMENT);
+
+        assertThat(service.reconcile(to, to.plus(Duration.ofDays(1)), file("twice,10.00")).discrepancies())
+                .extracting(Discrepancy::kind).containsExactly(Kind.SETTLED_TWICE);
+    }
+
+    @Test
+    void a_refund_is_due_even_when_the_amount_is_wrong_too() {
+        payment("both", "40.00", "REVIEW", from);
+        assertThat(service.reconcile(from, to, file("both,45.00")).discrepancies())
+                .extracting(Discrepancy::kind).containsExactly(Kind.REFUND_DUE);
+    }
+
     @Test
     void a_charge_made_just_before_midnight_and_settled_the_next_day_is_not_lost() {
         payment("late", "10.00", "APPLIED", from.minusSeconds(60));
@@ -112,6 +140,8 @@ class ReconciliationTest extends IntegrationTest {
                         .contentType("text/csv").content(file("x,1.00")).with(admin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.discrepancies[0].kind").value("MISSING_PAYMENT"));
+        mvc.perform(post("/api/v1/reconciliations").param("from", to.toString()).param("to", from.toString())
+                .contentType("text/csv").content(file()).with(admin())).andExpect(status().isBadRequest());
         mvc.perform(get("/api/v1/reconciliations/{id}", Long.MAX_VALUE).with(admin())).andExpect(status().isNotFound());
     }
 }
