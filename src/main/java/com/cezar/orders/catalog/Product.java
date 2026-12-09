@@ -72,6 +72,10 @@ class Product {
         return price;
     }
 
+    int getVersion() {
+        return version;
+    }
+
     int getStock() {
         return stock;
     }

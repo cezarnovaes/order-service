@@ -55,10 +55,17 @@ class ProductApiTest extends IntegrationTest {
         mvc.perform(post("/api/v1/products/{id}/restock", id).with(admin()).contentType(APPLICATION_JSON).content("{\"quantity\":7}"))
                 .andExpect(jsonPath("$.stock").value(10));
         mvc.perform(put("/api/v1/products/{id}", id).with(admin()).contentType(APPLICATION_JSON)
-                        .content("{\"name\":\"Lamp\",\"price\":8.00,\"active\":false}"))
+                        .content("{\"name\":\"Lamp\",\"price\":8.00,\"active\":false,\"version\":0}"))
                 .andExpect(jsonPath("$.price").value(8.00))
-                .andExpect(jsonPath("$.stock").value(10));
+                .andExpect(jsonPath("$.stock").value(10))
+                .andExpect(jsonPath("$.version").value(1));
         mvc.perform(get("/api/v1/products/{id}", id)).andExpect(status().isNotFound()); // no longer on sale
+
+        // another admin, who read the product before that change
+        mvc.perform(put("/api/v1/products/{id}", id).with(admin()).contentType(APPLICATION_JSON)
+                        .content("{\"name\":\"Old\",\"price\":10.50,\"active\":true,\"version\":0}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STALE_WRITE"));
     }
 
     @Test

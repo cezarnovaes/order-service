@@ -33,8 +33,8 @@ create table outbox (
     next_attempt_at timestamptz not null default now(),
     published_at    timestamptz
 );
-create index outbox_unpublished_idx on outbox (aggregate_id, id) where published_at is null;
-create index outbox_unpublished_order_idx on outbox (id) where published_at is null;
+create index outbox_waiting_idx on outbox (aggregate_id) where published_at is null and attempts > 0;
+create index outbox_unpublished_idx on outbox (id) where published_at is null;
 create index outbox_published_idx on outbox (published_at) where published_at is not null;
 
 -- Consumer side: which events the sales projection has already counted.
@@ -51,6 +51,7 @@ create table daily_product_sales (
     primary key (day, product_id)
 );
 
+-- One per period: a corrected file replaces the one before it.
 create table settlement_runs (
     id          bigint generated always as identity primary key,
     checksum    text        not null,
@@ -59,7 +60,7 @@ create table settlement_runs (
     line_count  integer     not null,
     created_at  timestamptz not null default now(),
     check (period_from < period_to),
-    unique (checksum, period_from, period_to)
+    unique (period_from, period_to)
 );
 
 create table settlement_lines (

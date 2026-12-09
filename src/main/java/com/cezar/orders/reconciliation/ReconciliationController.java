@@ -2,6 +2,9 @@ package com.cezar.orders.reconciliation;
 
 import com.cezar.orders.shared.DomainException;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -19,7 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/reconciliations")
 class ReconciliationController {
 
-    private static final int MAX_BYTES = 10 * 1024 * 1024;
+    private static final int MAX_BYTES = 5 * 1024 * 1024;
 
     private final ReconciliationService service;
 
@@ -28,7 +31,13 @@ class ReconciliationController {
     }
 
     @Operation(summary = "Compare a gateway settlement file with our payments (admin)",
-            description = "Body: CSV with the header gateway_reference,amount. The period is [from, to).")
+            description = "Body: CSV with the header gateway_reference,amount. The period is [from, to). "
+                    + "In the demo, GET /api/v1/demo/settlement.csv returns one to paste here.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = @Content(mediaType = "text/csv",
+            schema = @Schema(type = "string"), examples = @ExampleObject("""
+                    gateway_reference,amount
+                    ch_1,19.90
+                    """)))
     @PostMapping(consumes = "text/csv")
     ReconciliationService.Run reconcile(@RequestParam Instant from, @RequestParam Instant to, HttpServletRequest request)
             throws IOException {
@@ -37,7 +46,7 @@ class ReconciliationController {
         }
         byte[] content = request.getInputStream().readNBytes(MAX_BYTES + 1);
         if (content.length > MAX_BYTES) {
-            throw new DomainException(HttpStatus.CONTENT_TOO_LARGE, "PAYLOAD_TOO_LARGE", "Files are limited to 10 MB");
+            throw new DomainException(HttpStatus.CONTENT_TOO_LARGE, "PAYLOAD_TOO_LARGE", "Files are limited to 5 MB");
         }
         return service.reconcile(from, to, content);
     }

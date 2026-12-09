@@ -17,6 +17,7 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,8 +41,9 @@ class OutboxTest extends IntegrationTest {
     private final List<String> sent = Collections.synchronizedList(new ArrayList<>());
 
     @BeforeEach
+    @AfterEach
     void startEmpty() {
-        relay.drain();
+        jdbc.sql("delete from outbox where published_at is null").update();
     }
 
     /** A relay whose broker refuses the events matching the predicate. */
@@ -127,7 +129,6 @@ class OutboxTest extends IntegrationTest {
         relay.drain();
 
         assertThat(sent).singleElement().asString().contains("healthy");
-        jdbc.sql("delete from outbox where published_at is null").update();
     }
 
     /** The real Kafka client refuses this one on the spot, instead of failing later like a network error. */
@@ -139,7 +140,20 @@ class OutboxTest extends IntegrationTest {
         relay.drain();
 
         assertThat(pending()).isEqualTo(1);
-        jdbc.sql("delete from outbox where published_at is null").update();
+    }
+
+    /** Doubling the pause for ever would overflow the database's arithmetic after a long outage. */
+    @Test
+    void an_event_can_fail_thousands_of_times_and_still_recover() {
+        append(UUID.randomUUID(), "unlucky");
+        jdbc.sql("update outbox set attempts = 5000 where published_at is null").update();
+
+        relayRefusing(p -> true).drain();
+        assertThat(count("outbox where published_at is null and attempts = :p and next_attempt_at < now() + interval '1 minute'", 5001)).isEqualTo(1);
+
+        skipTheWait();
+        relayRefusing(p -> false).drain();
+        assertThat(sent).hasSize(1);
     }
 
     private void skipTheWait() {

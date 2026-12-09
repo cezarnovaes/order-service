@@ -81,6 +81,47 @@ class SecurityTest extends IntegrationTest {
     }
 
     @Test
+    void an_expired_token_is_refused() throws Exception {
+        var claims = JwtClaimsSet.builder().issuer(SecurityConfig.ISSUER).subject("1").claim("roles", List.of("CUSTOMER"))
+                .issuedAt(Instant.now().minusSeconds(7200)).expiresAt(Instant.now().minusSeconds(3600)).build();
+        String token = jwts.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
+        mvc.perform(get("/api/v1/orders").header("Authorization", "Bearer " + token)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void administrators_do_not_shop() throws Exception {
+        mvc.perform(post("/api/v1/orders").with(admin())).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void a_password_too_long_for_bcrypt_is_refused_politely() throws Exception {
+        String accented = "é".repeat(40); // 40 characters, 80 bytes
+        mvc.perform(post("/api/v1/accounts").contentType(APPLICATION_JSON).content(credentials("b@example.com", accented)))
+                .andExpect(status().isBadRequest());
+        String email = emailOf(newAccount("CUSTOMER", passwords.encode("secret")));
+        mvc.perform(post("/api/v1/auth/token").contentType(APPLICATION_JSON).content(credentials(email, accented)))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void a_stranger_cannot_fill_the_memory() throws Exception {
+        mvc.perform(post("/api/v1/auth/token").contentType(APPLICATION_JSON).content(credentials("a@example.com", "x".repeat(70_000))))
+                .andExpect(status().isContentTooLarge())
+                .andExpect(jsonPath("$.code").value("PAYLOAD_TOO_LARGE"));
+        mvc.perform(post("/api/v1/auth/token").header("Transfer-Encoding", "chunked").contentType(APPLICATION_JSON))
+                .andExpect(status().isLengthRequired());
+    }
+
+    @Test
+    void the_first_administrator_is_created_once() {
+        String email = UUID.randomUUID() + "@example.com";
+        new FirstAdmin(email, "first password", jdbc, passwords).run(null);
+        new FirstAdmin(email, "other password", jdbc, passwords).run(null);
+        String hash = jdbc.sql("select password_hash from accounts where email = :e and role = 'ADMIN'").param("e", email).query(String.class).single();
+        assertThat(passwords.matches("first password", hash)).isTrue();
+    }
+
+    @Test
     void wrong_password_and_unknown_email_are_indistinguishable() throws Exception {
         String email = emailOf(newAccount("CUSTOMER", passwords.encode("secret")));
         String wrong = mvc.perform(post("/api/v1/auth/token").contentType(APPLICATION_JSON).content(credentials(email, "nope")))

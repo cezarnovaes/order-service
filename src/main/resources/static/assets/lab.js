@@ -3,10 +3,14 @@ const money = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP
 const $ = (selector, root = document) => root.querySelector(selector);
 const tokens = {};
 
-async function call(path, { as, headers = {}, body, type = 'application/json', method = body ? 'POST' : 'GET' } = {}) {
+async function call(path, { as, headers = {}, body, type = 'application/json', method = body ? 'POST' : 'GET' } = {}, again = true) {
   if (as) headers.Authorization = `Bearer ${await tokenOf(as)}`;
   if (body) headers['Content-Type'] = type;
   const response = await fetch(API + path, { method, headers, body });
+  if (response.status === 401 && as && again) { // tokens expire after half an hour
+    delete tokens[as];
+    return call(path, { as, headers, body, type, method }, false);
+  }
   const text = await response.text();
   const json = response.headers.get('Content-Type')?.includes('json');
   return { status: response.status, ok: response.ok, headers: response.headers, data: json ? JSON.parse(text) : text };
@@ -105,7 +109,11 @@ experiment('retry', async section => {
   const key = crypto.randomUUID();
   const ids = new Set();
   await Promise.all(dots(section, 30).map(async cell => {
-    const { headers, data } = await place(product.id, key);
+    const { ok, headers, data } = await place(product.id, key);
+    if (!ok) {
+      cell.className = 'no';
+      return;
+    }
     cell.className = headers.get('Idempotent-Replayed') === 'true' ? 'same' : 'yes';
     ids.add(data.id);
   }));
@@ -158,6 +166,7 @@ experiment('reconcile', async section => {
     MISSING_IN_SETTLEMENT: 'Paid, but the gateway did not settle it',
     AMOUNT_MISMATCH: 'The amounts differ',
     REFUND_DUE: 'Settled, but the order could not take it',
+    SETTLED_TWICE: 'Settled on two different days',
   };
   fill(section, run.discrepancies.slice(0, 8).map(d => [
     names[d.kind],

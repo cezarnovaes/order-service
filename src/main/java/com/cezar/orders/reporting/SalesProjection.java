@@ -17,8 +17,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Keeps sales per product per day up to date, so the report reads a few hundred rows instead of
- * aggregating the whole order history. Marking the event and adding its numbers share a transaction,
+ * Keeps sales per product per day up to date, so the report adds those up instead of
+ * joining and aggregating the whole order history. Marking the event and adding its numbers share a transaction,
  * which makes a redelivered event harmless.
  */
 @Component

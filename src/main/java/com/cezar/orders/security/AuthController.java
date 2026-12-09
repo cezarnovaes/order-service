@@ -67,7 +67,8 @@ class AuthController {
                 .query(Account.class)
                 .optional()
                 .orElse(null);
-        // Always verify one hash, so response time does not reveal which e-mails exist.
+        // Always verify one hash, so response time does not reveal which e-mails exist. (Sign-up does reveal
+        // it, but there every wrong guess leaves an account behind.)
         boolean matches = passwords.matches(credentials.password(), account == null ? decoyHash : account.passwordHash());
         if (account == null || !matches) {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "BAD_CREDENTIALS", "Wrong e-mail or password");

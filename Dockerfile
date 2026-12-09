@@ -18,6 +18,6 @@ COPY --from=build /layers/spring-boot-loader/ ./
 COPY --from=build /layers/snapshot-dependencies/ ./
 COPY --from=build /layers/application/ ./
 EXPOSE 8080 9081
-HEALTHCHECK --interval=5s --timeout=3s --start-period=120s --retries=12 \
+HEALTHCHECK --interval=5s --timeout=3s --start-period=600s --retries=12 \
     CMD wget -qO- http://localhost:9081/actuator/health/readiness || exit 1
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "org.springframework.boot.loader.launch.JarLauncher"]

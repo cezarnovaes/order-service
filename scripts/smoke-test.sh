@@ -12,7 +12,9 @@ customer="Authorization: Bearer $(token ana@example.com)"
 admin="Authorization: Bearer $(token admin@example.com)"
 
 today=$(date -u +%F)
-units() { curl -fsS "$API/reports/sales?from=$today&to=$today" -H "$admin" | jq '[.days[].units] | add // 0'; }
+tomorrow=$(date -u -d "@$(($(date +%s) + 86400))" +%F)
+# Up to tomorrow, so that midnight cannot fall between the two readings
+units() { curl -fsS "$API/reports/sales?from=$today&to=$tomorrow" -H "$admin" | jq '[.days[].units] | add // 0'; }
 before=$(units)
 
 product=$(curl -fsS "$API/products" | jq '[.items[] | select(.stock > 10)][0].id')
@@ -34,6 +36,13 @@ pay() {
 [ "$(pay)" = APPLIED ] || fail "payment was not applied"
 [ "$(pay)" = DUPLICATE ] || fail "a repeated webhook was not recognised"
 echo "ok  payment applied once"
+
+from=${today}T00:00:00Z
+to=${tomorrow}T00:00:00Z
+curl -fsS "$API/demo/settlement.csv?from=$from&to=$to" -H "$admin" |
+  curl -fsS "$API/reconciliations?from=$from&to=$to" -H "$admin" -H 'Content-Type: text/csv' --data-binary @- |
+  jq -e '.discrepancies | any(.kind == "MISSING_PAYMENT")' >/dev/null || fail "reconciliation missed the planted problem"
+echo "ok  reconciliation found the planted problem"
 
 for _ in $(seq 60); do
   [ "$(units)" = $((before + 2)) ] && { echo "ok  sale reached the report through Kafka"; exit 0; }

@@ -40,10 +40,11 @@ Is a port taken? `APP_PORT=8090 DB_PORT=5440 docker compose up`. To start over w
 | [The customer clicks twice](docs/cases.md#2-the-customer-clicks-twice) | `Idempotency-Key`, enforced by a primary key | 32 simultaneous copies of a request create one order |
 | [Money for a dead order](docs/cases.md#3-money-for-a-dead-order) | Row lock, plus a review list for what cannot be applied | Tests that force each one to arrive first |
 | [Kafka is down](docs/cases.md#4-kafka-is-down) | Transactional outbox | CI starts without Kafka, then stops it, and keeps selling |
-| [The slow report](docs/cases.md#5-the-slow-report) | A projection fed by events | 1 million orders: **703 ms to 22 ms** |
-| [Does the money match?](docs/cases.md#6-does-the-money-match) | One statement instead of a query per line | 50,000 lines: **22.7 s to 0.2 s** |
+| [The slow report](docs/cases.md#5-the-slow-report) | A projection fed by events | 1 million orders: **703 ms to 22 ms** ([less on real sales](docs/cases.md#5-the-slow-report)) |
+| [Does the money match?](docs/cases.md#6-does-the-money-match) | One statement instead of queries per line | 50,000 lines: **52 s to 1.2 s** |
 
-[How the numbers were measured, and how to repeat it](docs/benchmarks.md).
+[How the numbers were measured, and how to repeat it](docs/benchmarks.md). My favourite part is
+[what the load test found](docs/cases.md#what-the-load-test-found) when every test was already green.
 
 ## How it fits together
 
@@ -75,11 +76,14 @@ A good place to start reading: [`PlaceOrder`](src/main/java/com/cezar/orders/ord
 ./mvnw verify      # needs JDK 25 and a running Docker
 ```
 
-More than 120 tests, most of them against a real PostgreSQL and a real Kafka, because locks, unique keys and
+Most of the 120-odd tests run against a real PostgreSQL and a real Kafka, because locks, unique keys and
 consumer offsets are exactly what a mock would get wrong. The important ones start many threads at once and check that
 the stock and the money still add up.
 
 ## Delivery
+
+To run it without the sample data, set `JWT_SECRET` and `PAYMENT_WEBHOOK_SECRET`, plus `ADMIN_EMAIL` and `ADMIN_PASSWORD`
+for the first administrator, and leave out the `demo` profile.
 
 Every push to `main` [runs the tests, starts the whole stack, without Kafka, buys something, does it again with Kafka stopped](.github/workflows/ci.yml),
 and only then publishes the image it tested. [`infra/`](infra) describes an AWS environment in Terraform, deployed by a

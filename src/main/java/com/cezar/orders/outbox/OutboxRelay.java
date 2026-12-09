@@ -3,9 +3,11 @@ package com.cezar.orders.outbox;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -80,16 +82,8 @@ public class OutboxRelay {
         if (!active) {
             return 0;
         }
-        List<Pending> batch = jdbc.sql("""
-                        select id, aggregate_id, payload from outbox o
-                        where published_at is null and next_attempt_at <= now()
-                          and not exists (select 1 from outbox earlier
-                                          where earlier.aggregate_id = o.aggregate_id
-                                            and earlier.published_at is null and earlier.id < o.id)
-                        order by id limit :size""")
-                .param("size", BATCH_SIZE)
-                .query(Pending.class)
-                .list();
+        Set<UUID> aggregates = new HashSet<>();
+        List<Pending> batch = oldestEvents().stream().filter(event -> aggregates.add(event.aggregateId())).toList();
         List<Long> published = new ArrayList<>();
         List<Long> failed = new ArrayList<>();
         send(batch).forEach((id, future) -> (arrived(id, future) ? published : failed).add(id));
@@ -99,12 +93,28 @@ public class OutboxRelay {
         if (!failed.isEmpty()) {
             jdbc.sql("""
                             update outbox set attempts = attempts + 1,
-                                next_attempt_at = now() + least(power(2, attempts), 30) * interval '1 second'
+                                next_attempt_at = now() + power(2, least(attempts, 5)) * interval '1 second'
                             where id in (:ids)""")
                     .param("ids", failed)
                     .update();
         }
         return published.size();
+    }
+
+    /**
+     * Kept free of per-row subqueries on purpose. This table is nearly always empty, so PostgreSQL plans for no rows;
+     * asking for "the oldest of each order" in SQL made it compare every event with every other under sudden load.
+     */
+    private List<Pending> oldestEvents() {
+        return jdbc.sql("""
+                        select id, aggregate_id, payload from outbox
+                        where published_at is null and next_attempt_at <= now()
+                          and aggregate_id not in (select aggregate_id from outbox
+                                                   where published_at is null and attempts > 0 and next_attempt_at > now())
+                        order by id limit :size""")
+                .param("size", BATCH_SIZE)
+                .query(Pending.class)
+                .list();
     }
 
     private Map<Long, CompletableFuture<?>> send(List<Pending> batch) {

@@ -5,6 +5,7 @@ import java.math.BigDecimal;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,10 +42,13 @@ class ProductService {
     }
 
     @Transactional
-    Product update(long id, String name, BigDecimal price, boolean active) {
+    Product update(long id, int version, String name, BigDecimal price, boolean active) {
         Product product = get(id);
+        if (product.getVersion() != version) {
+            throw new ObjectOptimisticLockingFailureException(Product.class, id);
+        }
         product.update(name, price, active);
-        return product;
+        return products.saveAndFlush(product); // so the response carries the new version
     }
 
     @Transactional

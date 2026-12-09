@@ -4,6 +4,9 @@ import com.cezar.orders.security.Caller;
 import com.cezar.orders.shared.DomainException;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -61,7 +64,12 @@ class PaymentController {
     }
 
     @Operation(summary = "Payment gateway webhook",
-            description = "Authenticated by the X-Signature HMAC header. Safe to deliver more than once.")
+            description = "Authenticated by the X-Signature HMAC header. Safe to deliver more than once. "
+                    + "In the demo, GET /api/v1/demo/webhook returns a body and its signature to paste here.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = @Content(mediaType = "application/json",
+            schema = @Schema(type = "string"), examples = @ExampleObject("""
+                    {"eventId":"evt_1","gatewayReference":"ch_1","orderId":"01980000-0000-7000-8000-000000000000",
+                    "amount":19.90,"occurredAt":"2026-01-01T12:00:00Z"}""")))
     @PostMapping(value = "/webhooks/payments", consumes = MediaType.APPLICATION_JSON_VALUE)
     Acknowledgement webhook(@RequestHeader(name = "X-Signature", required = false) String header,
                             HttpServletRequest request) throws IOException {

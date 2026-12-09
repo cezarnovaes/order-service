@@ -35,10 +35,11 @@ one PC, 50 clients get through:
 
 | | Orders per second | p95 |
 |---|---|---|
-| Buying 1,000 different products | 1,400 | 64 ms |
-| All buying the same product | 300 | 288 ms |
+| Buying 1,000 different products | 1,450 | 68 ms |
+| All buying the same product | 300 | 285 ms |
 
-That is the right trade for almost any shop; a ticket sale for a stadium would need the stock split over several rows.
+The buyers in the queue also hold database connections, so people who are only browsing wait longer too (p95 154 ms
+instead of 82 ms). That is the right trade for almost any shop; a ticket sale for a stadium would need the stock split over several rows.
 
 ## 2. The customer clicks twice
 
@@ -85,6 +86,18 @@ and a [relay](../src/main/java/com/cezar/orders/outbox/OutboxRelay.java) moves r
 
 **The cost:** up to half a second of delay, and a database transaction that stays open while Kafka confirms.
 
+### What the load test found
+
+All the tests were green, and then the load test left the report minutes behind. There were two reasons:
+
+1. **The relay stood still for almost a minute.** Its query asked for "the oldest event of each order" with a subquery. The
+   outbox is nearly always empty, so PostgreSQL planned for zero rows, and with 10,000 waiting it compared every event with
+   every other one. The query now has no subquery per row. Delay between an order and its event in Kafka, at worst: **60 s
+   before, 1.1 s after**.
+2. **The consumer handled 200 events per second**, fewer than the orders coming in. Thread dumps showed it always in the
+   same place: confirming each message to Kafka and waiting for the answer. It now confirms once per poll. A crash
+   redelivers more events, which is harmless because duplicates are dropped anyway.
+
 ## 5. The slow report
 
 Best sellers of the year, from 1 million orders and 2 million lines:
@@ -94,6 +107,17 @@ Best sellers of the year, from 1 million orders and 2 million lines:
 | Aggregating the orders | 226 ms | 703 ms |
 | The same with an index on `paid_at` | 161 ms | 779 ms |
 | **Reading the projection** | **4 ms** | **22 ms** |
+
+That is a shop that sells 200 products again and again: the projection shrinks 27 order lines into one row. The demo's real
+shop has 5,000 products, and most sell a few times a day, so there are only 1.7 lines per row. There the whole report
+endpoint gains much less:
+
+| Real sales, whole report | 30 days | 365 days |
+|---|---|---|
+| Aggregating the orders | 114 ms | 217 ms |
+| **The report endpoint** | **42 ms** | **129 ms** |
+
+So a projection is worth its complexity when many sales share a row. Measure before building one.
 
 The index is the reflex, and it hardly helps: over a year *every* order matches, so there is nothing to skip. The work has
 to be done earlier. [`SalesProjection`](../src/main/java/com/cezar/orders/reporting/SalesProjection.java) listens to
@@ -112,19 +136,24 @@ The order list has the same disease in another form. `OFFSET 990000` reads and t
 
 ## 6. Does the money match?
 
-Every day the gateway sends a file of what it settled. Comparing it line by line is one query per line.
+Every day the gateway sends a file of what it settled. Comparing it line by line takes two queries per line: is this our
+charge, and was it already settled on another day?
 [`ReconciliationService`](../src/main/java/com/cezar/orders/reconciliation/ReconciliationService.java) loads the file into
-a table in batches and lets the database compare both sides in one statement.
+a table and lets the database compare both sides in one statement.
 
-| 50,000 lines | |
+| A file of 50,000 lines, after 600,000 earlier ones | |
 |---|---|
-| One query per line, on one prepared statement | 22.7 s |
-| **Load, then one statement** | **0.2 s** |
+| Queries per line | 52 s |
+| Two queries and a hash map, storing nothing | 0.2 s |
+| **The endpoint: check, store, compare, store the result** | **1.2 s** |
 
-Both are honest attempts at the same job, in both directions. Nearly all of the difference is 50,000 trips to the database.
+Nearly all of the 52 seconds are trips to the database. The hash map shows that the comparison is cheap wherever it is
+done, as long as it is done once; what the endpoint spends its time on is storing the file, because tomorrow's file has
+to be compared with it. (An earlier version took 2.3 s: an `exists` inside a `case` was again one lookup per line, only
+hidden inside the database.)
 
 The subtle part is midnight. A charge made at 23:59 may be settled in the next day's file, and a comparison day by day
 reports it twice: missing today, unknown tomorrow. So a line is looked up among all payments, and a payment is missing only
-if no other day's file has it either.
+if no other day's file has it either. A corrected file replaces the one before it, so nothing it took back counts any more.
 
 **The cost:** if tomorrow's file has not arrived yet, the charge is listed as missing until today's file is loaded again.
