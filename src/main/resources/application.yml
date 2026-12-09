@@ -1,0 +1,78 @@
+spring:
+  application:
+    name: order-service
+  datasource:
+    # reWriteBatchedInserts turns a JDBC batch into multi-row INSERTs (used by the settlement import)
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5433}/${DB_NAME:orders}?reWriteBatchedInserts=true
+    username: ${DB_USER:orders}
+    password: ${DB_PASSWORD:orders}
+    hikari:
+      maximum-pool-size: 20
+      connection-timeout: 5000
+      # A request waiting on a row lock must fail fast, not pile up behind a stuck transaction
+      connection-init-sql: SET lock_timeout = '5s'
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.batch_size: 50
+      hibernate.order_inserts: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        max.block.ms: 3000
+        request.timeout.ms: 3000
+        delivery.timeout.ms: 8000
+    consumer:
+      group-id: sales-projection
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+  mvc:
+    problemdetails:
+      enabled: true
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+server:
+  shutdown: graceful
+
+management:
+  # Separate port: metrics and probes stay off the public listener
+  server:
+    port: ${MANAGEMENT_PORT:9081}
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        # Kafka is deliberately absent: thanks to the outbox the API keeps selling while it is down
+        readiness:
+          include: readinessState,db
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:}
+    ttl: 30m
+  payment:
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
+    tolerance: 5m
+  order:
+    payment-window: 30m
+    expiry-interval: 30s
+  outbox:
+    topic: orders.events
+    poll-interval: 500ms
+    retention: 7d
