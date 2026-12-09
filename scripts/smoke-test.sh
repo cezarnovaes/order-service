@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Buys, pays and reports through the running demo, the way a client would. Needs curl and jq.
+set -euo pipefail
+API="${1:-http://localhost:8080}/api/v1"
+
+token() {
+  curl -fsS "$API/auth/token" -H 'Content-Type: application/json' -d "{\"email\":\"$1\",\"password\":\"demo1234\"}" | jq -r .accessToken
+}
+fail() { echo "FAILED: $1" >&2; exit 1; }
+
+customer="Authorization: Bearer $(token ana@example.com)"
+admin="Authorization: Bearer $(token admin@example.com)"
+
+today=$(date -u +%F)
+units() { curl -fsS "$API/reports/sales?from=$today&to=$today" -H "$admin" | jq '[.days[].units] | add // 0'; }
+before=$(units)
+
+product=$(curl -fsS "$API/products" | jq '[.items[] | select(.stock > 10)][0].id')
+key=$(date +%s%N)
+place() {
+  curl -fsS "$API/orders" -H "$customer" -H "Idempotency-Key: $key" -H 'Content-Type: application/json' \
+    -d "{\"items\":[{\"productId\":$product,\"quantity\":2}]}"
+}
+order=$(place)
+id=$(jq -r .id <<<"$order")
+[ "$(place | jq -r .id)" = "$id" ] || fail "a retry created a second order"
+echo "ok  order placed once: $id"
+
+webhook=$(curl -fsS "$API/demo/webhook?orderId=$id&amount=$(jq -r .total <<<"$order")" -H "$customer")
+pay() {
+  curl -fsS "$API/webhooks/payments" -H 'Content-Type: application/json' \
+    -H "X-Signature: $(jq -r .signature <<<"$webhook")" -d "$(jq -r .body <<<"$webhook")" | jq -r .result
+}
+[ "$(pay)" = APPLIED ] || fail "payment was not applied"
+[ "$(pay)" = DUPLICATE ] || fail "a repeated webhook was not recognised"
+echo "ok  payment applied once"
+
+for _ in $(seq 30); do
+  [ "$(units)" = $((before + 2)) ] && { echo "ok  sale reached the report through Kafka"; exit 0; }
+  sleep 1
+done
+fail "the sale never reached the report"

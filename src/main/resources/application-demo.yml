@@ -1,0 +1,6 @@
+# Demo only: sample data, well-known accounts and, unless overridden, well-known secrets.
+app:
+  jwt:
+    secret: ${JWT_SECRET:demo-only-jwt-secret-do-not-use-in-production}
+  payment:
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:demo-only-webhook-secret-do-not-use-in-production}

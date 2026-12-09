@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Order Service</title>
+  <link rel="icon" href="/assets/icon.svg">
+  <link rel="stylesheet" href="/assets/lab.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Order Service</h1>
+      <p>Try to break it. Every button fires real requests at the API behind this page.</p>
+    </div>
+    <nav>
+      <a href="/swagger-ui.html">API reference</a>
+      <a href="https://github.com/cezarnovaes/order-service">Source code</a>
+    </nav>
+  </header>
+  <p id="alert" role="alert" hidden></p>
+
+  <main>
+    <section id="sale">
+      <h2>Flash sale</h2>
+      <p>60 people try to buy the last 10 units at the same moment.</p>
+      <button type="button">Start the sale</button>
+      <div class="dots" aria-hidden="true"></div>
+      <p class="result" role="status"></p>
+    </section>
+
+    <section id="retry">
+      <h2>Retry storm</h2>
+      <p>A flaky connection sends the same checkout 30 times.</p>
+      <button type="button">Send 30 times</button>
+      <div class="dots" aria-hidden="true"></div>
+      <p class="result" role="status"></p>
+    </section>
+
+    <section id="payment">
+      <h2>Awkward payments</h2>
+      <p>The gateway repeats itself, pays too late and gets an amount wrong.</p>
+      <button type="button">Send the payments</button>
+      <table hidden>
+        <thead><tr><th>What the gateway did</th><th>What the service did</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="result" role="status"></p>
+    </section>
+
+    <section id="reconcile">
+      <h2>Reconciliation</h2>
+      <p>Compare last week's payments with a settlement file that has mistakes in it.</p>
+      <button type="button">Reconcile</button>
+      <table hidden>
+        <thead><tr><th>Problem</th><th>Recorded</th><th>Settled</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="result" role="status"></p>
+    </section>
+
+    <section id="report" class="wide">
+      <h2>Sales, last 30 days</h2>
+      <p>Kept up to date by Kafka events. Sales you make above show up here in about a second.</p>
+      <button type="button">Refresh</button>
+      <div class="chart" role="img" aria-label="Revenue per day"></div>
+      <p class="result" role="status"></p>
+    </section>
+  </main>
+
+  <footer>Demo accounts, password <code>demo1234</code>: <code>ana@example.com</code>, <code>bruno@example.com</code> (customers), <code>admin@example.com</code></footer>
+  <script type="module" src="/assets/lab.js"></script>
+</body>
+</html>
