@@ -58,6 +58,7 @@ class ProductApiTest extends IntegrationTest {
                         .content("{\"name\":\"Lamp\",\"price\":8.00,\"active\":false}"))
                 .andExpect(jsonPath("$.price").value(8.00))
                 .andExpect(jsonPath("$.stock").value(10));
+        mvc.perform(get("/api/v1/products/{id}", id)).andExpect(status().isNotFound()); // no longer on sale
     }
 
     @Test
@@ -72,7 +73,10 @@ class ProductApiTest extends IntegrationTest {
     void the_catalog_is_public_and_page_size_is_capped() throws Exception {
         mvc.perform(get("/api/v1/products")).andExpect(status().isOk());
         newProduct("1.00", 1);
-        mvc.perform(get("/api/v1/products").param("q", "100%_")).andExpect(jsonPath("$.items").isEmpty());
+        mvc.perform(get("/api/v1/products").param("q", "%")).andExpect(jsonPath("$.items").isEmpty());
+        mvc.perform(get("/api/v1/products").param("q", "t-")).andExpect(jsonPath("$.items").isNotEmpty());
+        mvc.perform(get("/api/v1/products").param("q", "a\0b")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/products").param("page", "100000000")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/v1/products").param("size", "100000")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/v1/products/{id}", Long.MAX_VALUE)).andExpect(status().isNotFound());
     }

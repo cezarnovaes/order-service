@@ -9,17 +9,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cezar.orders.order.PlaceOrder.Line;
+import com.cezar.orders.payment.PaymentEvent;
+import com.cezar.orders.payment.PaymentService;
 import com.cezar.orders.security.Caller;
 import com.cezar.orders.support.IntegrationTest;
 import jakarta.persistence.EntityManagerFactory;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class OrderApiTest extends IntegrationTest {
 
@@ -29,6 +34,10 @@ class OrderApiTest extends IntegrationTest {
     OrderLifecycle lifecycle;
     @Autowired
     OrderQueries queries;
+    @Autowired
+    PaymentService payments;
+    @Autowired
+    TransactionTemplate transaction;
     @Autowired
     EntityManagerFactory entityManagers;
 
@@ -126,8 +135,42 @@ class OrderApiTest extends IntegrationTest {
     }
 
     @Test
-    void a_tampered_cursor_is_a_bad_request() throws Exception {
-        mvc.perform(get("/api/v1/orders").param("cursor", "garbage").with(admin()))
+    void only_a_paid_order_ships_and_only_once() throws Exception {
+        Order order = orderBy(newCustomer());
+        mvc.perform(post("/api/v1/orders/{id}/ship", order.getId()).with(admin())).andExpect(status().isConflict());
+
+        String id = UUID.randomUUID().toString();
+        payments.record(new PaymentEvent("e" + id, "c" + id, order.getId(), order.getTotal(), Instant.now()));
+        mvc.perform(post("/api/v1/orders/{id}/ship", order.getId()).with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SHIPPED"));
+        mvc.perform(post("/api/v1/orders/{id}/ship", order.getId()).with(admin())).andExpect(status().isConflict());
+    }
+
+    @Test
+    void a_request_stuck_behind_a_lock_gives_up_and_says_try_again() {
+        long product = newProduct("1.00", 5);
+        long customer = newCustomer();
+        transaction.executeWithoutResult(tx -> {
+            jdbc.sql("select id from products where id = :id for update").param("id", product).query(Long.class).single();
+            CompletableFuture.runAsync(() -> {
+                try {
+                    mvc.perform(post("/api/v1/orders").with(customer(customer)).header("Idempotency-Key", "k")
+                                    .contentType(APPLICATION_JSON).content("{\"items\":[{\"productId\":%d,\"quantity\":1}]}".formatted(product)))
+                            .andExpect(status().isServiceUnavailable())
+                            .andExpect(header().string("Retry-After", "1"));
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            }).join();
+        });
+        assertThat(stockOf(product)).isEqualTo(5);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"garbage", "KzEwMDAwMDAwMDAtMTItMzFUMjM6NTk6NTkuOTk5OTk5OTk5WnwwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDA"})
+    void a_tampered_cursor_is_a_bad_request(String cursor) throws Exception {
+        mvc.perform(get("/api/v1/orders").param("cursor", cursor).with(admin()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_CURSOR"));
     }

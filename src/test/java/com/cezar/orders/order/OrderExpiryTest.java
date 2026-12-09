@@ -9,15 +9,19 @@ import com.cezar.orders.payment.PaymentEvent;
 import com.cezar.orders.payment.PaymentService;
 import com.cezar.orders.security.Caller;
 import com.cezar.orders.support.IntegrationTest;
+import jakarta.persistence.EntityManager;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class OrderExpiryTest extends IntegrationTest {
 
@@ -31,6 +35,10 @@ class OrderExpiryTest extends IntegrationTest {
     OrderExpiryJob job;
     @Autowired
     PaymentService payments;
+    @Autowired
+    TransactionTemplate transaction;
+    @Autowired
+    EntityManager entityManager;
 
     private Order orderOf(long product) {
         return placeOrder.place(newCustomer(), UUID.randomUUID().toString(), List.of(new Line(product, 1))).order();
@@ -74,16 +82,55 @@ class OrderExpiryTest extends IntegrationTest {
         assertThat(stockOf(product)).isEqualTo(30);
     }
 
-    /** The money arrives in the same instant the order expires. Either may win, but the books must balance. */
-    @RepeatedTest(15)
+    @Test
+    void an_order_being_paid_right_now_is_left_alone() throws Exception {
+        long product = newProduct("10.00", 1);
+        Order order = orderOf(product);
+        clock.advance(Duration.ofMinutes(31));
+
+        transaction.executeWithoutResult(status -> {
+            payments.record(chargeFor(order));
+            // the payment holds the order's lock; the job must step around it instead of waiting
+            assertThat(CompletableFuture.runAsync(job::run)).succeedsWithin(Duration.ofSeconds(3));
+        });
+
+        job.run();
+        assertThat(statusOf(order)).isEqualTo(PAID);
+        assertThat(stockOf(product)).isZero();
+    }
+
+    @Test
+    void a_payment_that_arrives_during_the_cancellation_waits_and_goes_to_review() throws Exception {
+        long product = newProduct("10.00", 1);
+        Order order = orderOf(product);
+
+        var payment = transaction.execute(status -> {
+            lifecycle.cancel(order.getId(), ADMIN);
+            entityManager.flush();
+            var waiting = CompletableFuture.supplyAsync(() -> payments.record(chargeFor(order)));
+            assertThat(waiting).failsWithin(Duration.ofMillis(500)); // still waiting for the lock
+            return waiting;
+        });
+
+        assertThat(payment.get(5, TimeUnit.SECONDS)).isEqualTo(PaymentService.Result.REVIEW);
+        assertThat(statusOf(order)).isEqualTo(CANCELLED);
+        assertThat(stockOf(product)).isEqualTo(1);
+    }
+
+    private static PaymentEvent chargeFor(Order order) {
+        String id = UUID.randomUUID().toString();
+        return new PaymentEvent("evt_" + id, "ch_" + id, order.getId(), order.getTotal(), Instant.now());
+    }
+
+    /** The two tests above, without choreography: whoever wins, the books must balance. */
+    @RepeatedTest(5)
     void payment_racing_expiry_never_loses_money_or_stock() throws Exception {
         long product = newProduct("10.00", 1);
         Order order = orderOf(product);
         clock.advance(Duration.ofMinutes(31));
-        String id = UUID.randomUUID().toString();
 
         Callable<PaymentService.Result> pay = () ->
-                payments.record(new PaymentEvent("evt_" + id, "ch_" + id, order.getId(), order.getTotal(), Instant.now()));
+                payments.record(chargeFor(order));
         Callable<PaymentService.Result> expire = () -> {
             job.run();
             return null;

@@ -24,7 +24,11 @@ class ProductService {
         return products.findByActiveTrueAndNameContainingIgnoreCase(text, pageable);
     }
 
-    Product get(long id) {
+    Product onSale(long id) {
+        return products.findById(id).filter(Product::isActive).orElseThrow(() -> DomainException.notFound("Product"));
+    }
+
+    private Product get(long id) {
         return products.findById(id).orElseThrow(() -> DomainException.notFound("Product"));
     }
 

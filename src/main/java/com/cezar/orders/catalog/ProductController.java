@@ -8,6 +8,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
@@ -66,8 +67,8 @@ class ProductController {
 
     @Operation(summary = "Search the products on sale")
     @GetMapping
-    ProductPage list(@RequestParam(defaultValue = "") @Size(max = 100) String q,
-                     @RequestParam(defaultValue = "0") @Min(0) int page,
+    ProductPage list(@RequestParam(defaultValue = "") @Size(max = 100) @Pattern(regexp = "\\P{Cntrl}*") String q,
+                     @RequestParam(defaultValue = "0") @Min(0) @Max(10_000) int page,
                      @RequestParam(defaultValue = "24") @Min(1) @Max(100) int size) {
         Page<Product> found = service.onSale(q, PageRequest.of(page, size, Sort.by("sku")));
         return new ProductPage(found.map(ProductView::of).getContent(), page, found.getTotalPages(), found.getTotalElements());
@@ -76,7 +77,7 @@ class ProductController {
     @Operation(summary = "Read one product")
     @GetMapping("/{id}")
     ProductView get(@PathVariable long id) {
-        return ProductView.of(service.get(id));
+        return ProductView.of(service.onSale(id));
     }
 
     @Operation(summary = "Add a product (admin)")
