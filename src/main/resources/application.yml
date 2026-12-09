@@ -35,7 +35,9 @@ spring:
       auto-create: false
     listener:
       auto-startup: false
-      ack-mode: record
+      concurrency: 3 # one thread per partition
+      # One confirmation per poll, not per message: a crash redelivers more, and redelivery is harmless here
+      ack-mode: batch
   task:
     scheduling:
       pool:
@@ -74,6 +76,7 @@ app:
   jwt:
     secret: ${JWT_SECRET:}
     ttl: 30m
+  # ADMIN_EMAIL and ADMIN_PASSWORD create the first administrator, see FirstAdmin
   payment:
     webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
     tolerance: 5m
