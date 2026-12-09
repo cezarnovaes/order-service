@@ -12,13 +12,13 @@ customer="Authorization: Bearer $(token ana@example.com)"
 admin="Authorization: Bearer $(token admin@example.com)"
 
 today=$(date -u +%F)
-tomorrow=$(date -u -d "@$(($(date +%s) + 86400))" +%F)
+tomorrow=$(jq -rn 'now + 86400 | strftime("%Y-%m-%d")')
 # Up to tomorrow, so that midnight cannot fall between the two readings
 units() { curl -fsS "$API/reports/sales?from=$today&to=$tomorrow" -H "$admin" | jq '[.days[].units] | add // 0'; }
 before=$(units)
 
 product=$(curl -fsS "$API/products" | jq '[.items[] | select(.stock > 10)][0].id')
-key=$(date +%s%N)
+key="smoke-$(date +%s)-$RANDOM"
 place() {
   curl -fsS "$API/orders" -H "$customer" -H "Idempotency-Key: $key" -H 'Content-Type: application/json' \
     -d "{\"items\":[{\"productId\":$product,\"quantity\":2}]}"
