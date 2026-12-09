@@ -15,4 +15,15 @@ Read the proportions, not the milliseconds; yours will differ. What they leave o
 - The stock test is the worst case on purpose: every buyer wants the same product.
 - The million orders are generated and spread evenly over a year. The demo's smaller data set is real.
 
-The results are in [cases.md](cases.md), next to the problem each one is about.
+## Load on the real API
+
+The stock table above compares SQL. For the whole path (HTTP, security, JSON, four tables),
+[`load-test.js`](../scripts/load-test.js) makes 50 clients place orders for 30 seconds against the running demo:
+
+```bash
+docker run --rm -i --network order-service_default -e HOT=true grafana/k6 run - < scripts/load-test.js
+```
+
+After 65,000 orders, the stock sold of every product matched the orders placed, unit by unit.
+
+All results are in [cases.md](cases.md), next to the problem each one is about.

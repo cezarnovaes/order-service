@@ -176,14 +176,14 @@ class Benchmarks {
                 + ", projection rows: " + jdbc.queryForObject("select count(*) from daily_product_sales", Long.class));
 
         String live = """
-                select i.product_id, sum(i.quantity) as units, sum(i.quantity * i.unit_price) as revenue
-                from orders o join order_items i on i.order_id = o.id
+                select i.product_id, p.sku, p.name, sum(i.quantity) as units, sum(i.quantity * i.unit_price) as revenue
+                from orders o join order_items i on i.order_id = o.id join products p on p.id = i.product_id
                 where o.status in ('PAID', 'SHIPPED') and o.paid_at >= now() - interval '%d days'
-                group by i.product_id order by revenue desc limit 10""";
+                group by i.product_id, p.sku, p.name order by revenue desc, i.product_id limit 10""";
         String projected = """
-                select product_id, sum(units) as units, sum(revenue) as revenue
-                from daily_product_sales where day >= current_date - %d
-                group by product_id order by revenue desc limit 10""";
+                select s.product_id, p.sku, p.name, sum(s.units) as units, sum(s.revenue) as revenue
+                from daily_product_sales s join products p on p.id = s.product_id where s.day >= current_date - %d
+                group by s.product_id, p.sku, p.name order by revenue desc, s.product_id limit 10""";
         for (int days : new int[] {30, 365}) {
             report("best sellers, " + days + " days, from the orders", live.formatted(days));
         }
@@ -218,26 +218,38 @@ class Benchmarks {
             file.add(new Object[] {"ch_" + n, n % 1000 == 0 ? new BigDecimal("11.00") : new BigDecimal("10.00")});
         }
 
-        time("one lookup per line (" + size + " lines)", () -> {
+        time("one lookup per line (" + size + " lines)", () -> jdbc.execute((java.sql.Connection c) -> {
+            // one connection and one prepared statement: the best case for this approach
+            var one = new JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(c, true));
+            java.util.Set<String> settled = new java.util.HashSet<>();
             int problems = 0;
             for (Object[] line : file) {
-                List<BigDecimal> found = jdbc.queryForList("select amount from payments where gateway_reference = ?", BigDecimal.class, line[0]);
+                settled.add((String) line[0]);
+                List<BigDecimal> found = one.queryForList("select amount from payments where gateway_reference = ?", BigDecimal.class, line[0]);
                 if (found.isEmpty() || found.getFirst().compareTo((BigDecimal) line[1]) != 0) {
                     problems++;
                 }
             }
+            for (String reference : one.queryForList("select gateway_reference from payments", String.class)) {
+                if (!settled.contains(reference)) {
+                    problems++;
+                }
+            }
             return problems;
-        });
-        time("load + one join (" + size + " lines)", () -> {
+        }));
+        time("load + one statement (" + size + " lines)", () -> {
+            jdbc.execute("create table if not exists bench_problems (reference text, recorded numeric, settled numeric)");
+            jdbc.execute("truncate bench_problems");
             jdbc.execute("create table if not exists bench_lines (gateway_reference text primary key, amount numeric(14, 2) not null)");
             jdbc.execute("truncate bench_lines");
-            jdbc.batchUpdate("insert into bench_lines values (?, ?)", file, 1000, (ps, line) -> {
-                ps.setString(1, (String) line[0]);
-                ps.setBigDecimal(2, (BigDecimal) line[1]);
-            });
-            return jdbc.queryForObject("""
-                    select count(*) from bench_lines s left join payments p using (gateway_reference)
-                    where p.id is null or p.amount <> s.amount""", Integer.class);
+            jdbc.batchUpdate("insert into bench_lines values (?, ?)", file);
+            return jdbc.update("""
+                    insert into bench_problems
+                    select s.gateway_reference, p.amount, s.amount from bench_lines s left join payments p using (gateway_reference)
+                    where p.id is null or p.amount <> s.amount
+                    union all
+                    select gateway_reference, amount, null from payments p
+                    where not exists (select 1 from bench_lines s where s.gateway_reference = p.gateway_reference)""");
         });
     }
 

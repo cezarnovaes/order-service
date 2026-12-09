@@ -19,10 +19,10 @@ No row returned means no stock. Because the price comes back from the same state
 
 | 1,000 buyers, 32 at a time, 500 units | Sold | Total time | p95 |
 |---|---|---|---|
-| Read, check, write | **1,000** | 1,183 ms | 157 ms |
-| Optimistic locking with retries | 500 | 4,143 ms | 641 ms |
-| `SELECT FOR UPDATE` | 500 | 996 ms | 113 ms |
-| **Conditional `UPDATE`** | 500 | **659 ms** | **64 ms** |
+| Read, check, write | **1,000** | 1,083 ms | 133 ms |
+| Optimistic locking with retries | 500 | 3,410 ms | 454 ms |
+| `SELECT FOR UPDATE` | 500 | 913 ms | 116 ms |
+| **Conditional `UPDATE`** | 500 | **592 ms** | **49 ms** |
 
 Two related traps:
 
@@ -30,8 +30,15 @@ Two related traps:
 - **Lost update through JPA.** Renaming a product makes Hibernate write *all* columns, including a stock value read
   before someone else's sale. The column is mapped `updatable = false`.
 
-**The cost:** buyers of one product queue for its row until the transaction ahead commits. That is the right trade for
-almost any shop; a ticket sale for a stadium would need the stock split over several rows.
+**The cost:** buyers of one product queue for its row until the transaction ahead commits. Over HTTP, with everything on
+one PC, 50 clients get through:
+
+| | Orders per second | p95 |
+|---|---|---|
+| Buying 1,000 different products | 1,400 | 64 ms |
+| All buying the same product | 300 | 288 ms |
+
+That is the right trade for almost any shop; a ticket sale for a stadium would need the stock split over several rows.
 
 ## 2. The customer clicks twice
 
@@ -56,7 +63,7 @@ Payment, cancellation and expiry all lock the order row first, so one of them wi
 If the payment loses, the customer **was still charged**. Answering the webhook with an error makes the gateway retry for
 days while nobody knows. So [`PaymentService`](../src/main/java/com/cezar/orders/payment/PaymentService.java) accepts
 every authentic payment and records what it could not apply: cancelled order, wrong amount, paid twice, unknown order.
-`GET /api/v1/payments/review` lists them.
+`GET /api/v1/payments/review` lists them, and `POST /api/v1/payments/{id}/resolve` records who dealt with one and how.
 
 The expiry job uses `FOR UPDATE SKIP LOCKED`: several instances share the work, and an order being paid right now is skipped.
 
@@ -67,7 +74,11 @@ sale is lost if Kafka is down. Here the event is [a row written in the order's t
 and a [relay](../src/main/java/com/cezar/orders/outbox/OutboxRelay.java) moves rows to Kafka afterwards.
 
 - **Order.** A batch takes at most the oldest event of each order, so an event that fails holds back its own order's
-  next events and nothing else. An advisory lock keeps one relay active.
+  next events and nothing else. It is tried again after a growing pause, so events that always fail cannot fill every
+  batch. An advisory lock keeps one relay active.
+- **Starting up.** By default Spring creates topics and starts consumers once, while the application starts, and a missing
+  broker stops it from starting at all. [`KafkaConnection`](../src/main/java/com/cezar/orders/messaging/KafkaConnection.java)
+  does both later, when Kafka answers.
 - **Duplicates.** Dying between Kafka's confirmation and the commit sends an event again. The consumer stores the ids it
   has handled, in the transaction that uses them.
 - **Poison.** A message that cannot be understood goes to a dead-letter topic. A database outage is retried without limit.
@@ -80,9 +91,9 @@ Best sellers of the year, from 1 million orders and 2 million lines:
 
 | | 30 days | 365 days |
 |---|---|---|
-| Aggregating the orders | 172 ms | 554 ms |
-| The same with an index on `paid_at` | 129 ms | 616 ms |
-| **Reading the projection** | **5 ms** | **14 ms** |
+| Aggregating the orders | 226 ms | 703 ms |
+| The same with an index on `paid_at` | 161 ms | 779 ms |
+| **Reading the projection** | **4 ms** | **22 ms** |
 
 The index is the reflex, and it hardly helps: over a year *every* order matches, so there is nothing to skip. The work has
 to be done earlier. [`SalesProjection`](../src/main/java/com/cezar/orders/reporting/SalesProjection.java) listens to
@@ -92,10 +103,10 @@ The order list has the same disease in another form. `OFFSET 990000` reads and t
 
 | Position in the list | `OFFSET` | Keyset |
 |---|---|---|
-| 0 | 2.1 ms | 1.8 ms |
-| 10,000 | 8.7 ms | 1.9 ms |
-| 500,000 | 254 ms | 1.6 ms |
-| 990,000 | **582 ms** | **1.3 ms** |
+| 0 | 1.8 ms | 1.5 ms |
+| 10,000 | 9.6 ms | 1.4 ms |
+| 500,000 | 371 ms | 1.1 ms |
+| 990,000 | **617 ms** | **1.2 ms** |
 
 **The cost:** the report is about a second behind, and keyset paging cannot jump to page 37.
 
@@ -107,9 +118,13 @@ a table in batches and lets the database compare both sides in one statement.
 
 | 50,000 lines | |
 |---|---|
-| One query per line | 21.3 s |
-| **Load, then one join** | **0.2 s** |
+| One query per line, on one prepared statement | 22.7 s |
+| **Load, then one statement** | **0.2 s** |
 
-The subtle part is midnight. A charge made at 23:59 may be settled in the next day's file. Filtering payments by date
-before joining reports it as money we never recorded. So the period only limits the search for payments *missing from*
-the file.
+Both are honest attempts at the same job, in both directions. Nearly all of the difference is 50,000 trips to the database.
+
+The subtle part is midnight. A charge made at 23:59 may be settled in the next day's file, and a comparison day by day
+reports it twice: missing today, unknown tomorrow. So a line is looked up among all payments, and a payment is missing only
+if no other day's file has it either.
+
+**The cost:** if tomorrow's file has not arrived yet, the charge is listed as missing until today's file is loaded again.

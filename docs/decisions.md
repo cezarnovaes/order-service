@@ -34,7 +34,8 @@ new rows go to the end of the index. It does reveal when the order was created, 
 
 ### Tokens signed with a shared secret
 The service both issues and checks its tokens, so HS256 is enough. **Reconsider when** another service has to check them:
-then RS256 and an identity provider. Spring's resource server makes that a configuration change.
+then RS256 and an identity provider. Checking its tokens would be configuration; the real work is matching its users to our
+accounts, because today the token carries our account id.
 
 ### Real databases in tests
 H2 has neither `SKIP LOCKED` behaviour nor partial indexes nor advisory locks like PostgreSQL's, so a green test there
@@ -43,4 +44,5 @@ proves little. Containers cost about 30 seconds per build.
 ### AWS: one EC2 instance, not ECS, MSK and a load balancer
 About 35 dollars a month instead of several hundred, for a demonstration that tolerates downtime. Only CloudFront can
 reach it, the database has no public address, and there is no SSH. Two gaps a real shop would close: CloudFront talks to
-the instance over HTTP, and everything stops if the instance does.
+the instance over HTTP, and everything stops if the instance does. A third: "only CloudFront" means anyone's CloudFront,
+until the application checks a secret header.
