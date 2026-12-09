@@ -1,0 +1,117 @@
+package com.cezar.orders.reconciliation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.cezar.orders.reconciliation.ReconciliationService.Discrepancy;
+import com.cezar.orders.reconciliation.ReconciliationService.Kind;
+import com.cezar.orders.support.IntegrationTest;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+
+class ReconciliationTest extends IntegrationTest {
+
+    @Autowired
+    ReconciliationService service;
+
+    private Instant from;
+    private Instant to;
+    private String prefix;
+
+    /** A random day long ago, so payments of other tests are never inside the period. */
+    @BeforeEach
+    void pickAPeriod() {
+        from = Instant.parse("2000-01-01T00:00:00Z").plus(Duration.ofDays(ThreadLocalRandom.current().nextInt(8000)));
+        to = from.plus(Duration.ofDays(1));
+        prefix = UUID.randomUUID() + "-";
+    }
+
+    private void payment(String reference, String amount, String status, Instant at) {
+        jdbc.sql("""
+                        insert into payments (event_id, gateway_reference, order_id, amount, status, review_reason, occurred_at)
+                        values (:ref, :ref, :order, :amount, :status, :reason, :at)""")
+                .param("ref", prefix + reference)
+                .param("order", UUID.randomUUID())
+                .param("amount", new BigDecimal(amount))
+                .param("status", status)
+                .param("reason", status.equals("REVIEW") ? "ORDER_CANCELLED" : null)
+                .param("at", Timestamp.from(at))
+                .update();
+    }
+
+    private byte[] file(String... rows) {
+        var text = new StringBuilder("gateway_reference,amount\n");
+        for (String row : rows) {
+            text.append(prefix).append(row).append('\n');
+        }
+        return text.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void finds_one_problem_of_each_kind_and_ignores_what_matches() {
+        payment("good", "10.00", "APPLIED", from);
+        payment("unsettled", "20.00", "APPLIED", from);
+        payment("mismatch", "30.00", "APPLIED", from);
+        payment("refund", "40.00", "REVIEW", from);
+
+        var run = service.reconcile(from, to, file("good,10.00", "mismatch,35.00", "refund,40.00", "lost,50.00"));
+
+        assertThat(run.lines()).isEqualTo(4);
+        assertThat(run.discrepancies()).extracting(Discrepancy::gatewayReference, Discrepancy::kind).containsExactlyInAnyOrder(
+                tuple(prefix + "unsettled", Kind.MISSING_IN_SETTLEMENT),
+                tuple(prefix + "mismatch", Kind.AMOUNT_MISMATCH),
+                tuple(prefix + "refund", Kind.REFUND_DUE),
+                tuple(prefix + "lost", Kind.MISSING_PAYMENT));
+    }
+
+    @Test
+    void a_charge_made_just_before_midnight_and_settled_the_next_day_is_not_lost() {
+        payment("late", "10.00", "APPLIED", from.minusSeconds(60));
+        assertThat(service.reconcile(from, to, file("late,10.00")).discrepancies()).isEmpty();
+    }
+
+    @Test
+    void the_period_includes_its_start_and_excludes_its_end() {
+        payment("start", "1.00", "APPLIED", from);
+        payment("end", "1.00", "APPLIED", to);
+        assertThat(service.reconcile(from, to, file()).discrepancies())
+                .extracting(Discrepancy::gatewayReference).containsExactly(prefix + "start");
+    }
+
+    @Test
+    void sending_the_file_again_reuses_the_run_and_sees_payments_that_arrived_since() {
+        byte[] file = file("slow,10.00");
+        var first = service.reconcile(from, to, file);
+        assertThat(first.discrepancyCount()).isEqualTo(1);
+
+        payment("slow", "10.00", "APPLIED", from);
+        var second = service.reconcile(from, to, file);
+
+        assertThat(second.id()).isEqualTo(first.id());
+        assertThat(second.discrepancyCount()).isZero();
+    }
+
+    @Test
+    void works_over_http_for_admins_only() throws Exception {
+        var request = post("/api/v1/reconciliations").param("from", from.toString()).param("to", to.toString())
+                .contentType("text/csv").content(file("x,1.00"));
+        mvc.perform(request.with(customer(newCustomer()))).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/reconciliations").param("from", from.toString()).param("to", to.toString())
+                        .contentType("text/csv").content(file("x,1.00")).with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.discrepancies[0].kind").value("MISSING_PAYMENT"));
+        mvc.perform(get("/api/v1/reconciliations/{id}", Long.MAX_VALUE).with(admin())).andExpect(status().isNotFound());
+    }
+}
