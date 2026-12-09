@@ -1,0 +1,50 @@
+package com.cezar.orders.reconciliation;
+
+import com.cezar.orders.shared.DomainException;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
+import java.time.Instant;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@Tag(name = "Reconciliation")
+@RestController
+@RequestMapping("/api/v1/reconciliations")
+class ReconciliationController {
+
+    private static final int MAX_BYTES = 10 * 1024 * 1024;
+
+    private final ReconciliationService service;
+
+    ReconciliationController(ReconciliationService service) {
+        this.service = service;
+    }
+
+    @Operation(summary = "Compare a gateway settlement file with our payments (admin)",
+            description = "Body: CSV with the header gateway_reference,amount. The period is [from, to).")
+    @PostMapping(consumes = "text/csv")
+    ReconciliationService.Run reconcile(@RequestParam Instant from, @RequestParam Instant to, HttpServletRequest request)
+            throws IOException {
+        if (!from.isBefore(to)) {
+            throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_PERIOD", "'from' must be before 'to'");
+        }
+        byte[] content = request.getInputStream().readNBytes(MAX_BYTES + 1);
+        if (content.length > MAX_BYTES) {
+            throw new DomainException(HttpStatus.CONTENT_TOO_LARGE, "PAYLOAD_TOO_LARGE", "Files are limited to 10 MB");
+        }
+        return service.reconcile(from, to, content);
+    }
+
+    @Operation(summary = "Read a previous reconciliation (admin)")
+    @GetMapping("/{id}")
+    ReconciliationService.Run get(@PathVariable long id) {
+        return service.get(id);
+    }
+}

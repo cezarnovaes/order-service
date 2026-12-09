@@ -1,0 +1,101 @@
+package com.cezar.orders.catalog;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
+import java.net.URI;
+import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@Tag(name = "Products")
+@RestController
+@RequestMapping("/api/v1/products")
+class ProductController {
+
+    private final ProductService service;
+
+    ProductController(ProductService service) {
+        this.service = service;
+    }
+
+    record ProductView(long id, String sku, String name, BigDecimal price, int stock, boolean active) {
+
+        static ProductView of(Product p) {
+            return new ProductView(p.getId(), p.getSku(), p.getName(), p.getPrice(), p.getStock(), p.isActive());
+        }
+    }
+
+    record ProductPage(List<ProductView> items, int page, int totalPages, long totalItems) {
+    }
+
+    record NewProduct(
+            @NotBlank @Size(max = 64) String sku,
+            @NotBlank @Size(max = 200) String name,
+            @NotNull @Positive @Digits(integer = 10, fraction = 2) BigDecimal price,
+            @PositiveOrZero @Max(1_000_000) int stock) {
+    }
+
+    record ProductChange(
+            @NotBlank @Size(max = 200) String name,
+            @NotNull @Positive @Digits(integer = 10, fraction = 2) BigDecimal price,
+            @NotNull Boolean active) {
+    }
+
+    record Restock(@Min(1) @Max(1_000_000) int quantity) {
+    }
+
+    @Operation(summary = "Search the products on sale")
+    @GetMapping
+    ProductPage list(@RequestParam(defaultValue = "") @Size(max = 100) String q,
+                     @RequestParam(defaultValue = "0") @Min(0) int page,
+                     @RequestParam(defaultValue = "24") @Min(1) @Max(100) int size) {
+        Page<Product> found = service.onSale(q, PageRequest.of(page, size, Sort.by("sku")));
+        return new ProductPage(found.map(ProductView::of).getContent(), page, found.getTotalPages(), found.getTotalElements());
+    }
+
+    @Operation(summary = "Read one product")
+    @GetMapping("/{id}")
+    ProductView get(@PathVariable long id) {
+        return ProductView.of(service.get(id));
+    }
+
+    @Operation(summary = "Add a product (admin)")
+    @PostMapping
+    ResponseEntity<ProductView> create(@Valid @RequestBody NewProduct body) {
+        Product product = service.create(new Product(body.sku(), body.name(), body.price(), body.stock()));
+        return ResponseEntity.created(URI.create("/api/v1/products/" + product.getId())).body(ProductView.of(product));
+    }
+
+    @Operation(summary = "Change name, price or availability (admin)",
+            description = "Never touches stock, so it cannot undo a sale happening at the same time.")
+    @PutMapping("/{id}")
+    ProductView update(@PathVariable long id, @Valid @RequestBody ProductChange body) {
+        return ProductView.of(service.update(id, body.name(), body.price(), body.active()));
+    }
+
+    @Operation(summary = "Add units to stock (admin)")
+    @PostMapping("/{id}/restock")
+    ProductView restock(@PathVariable long id, @Valid @RequestBody Restock body) {
+        return ProductView.of(service.restock(id, body.quantity()));
+    }
+}

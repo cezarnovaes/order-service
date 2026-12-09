@@ -1,0 +1,130 @@
+package com.cezar.orders.outbox;
+
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Moves events from the outbox table to Kafka, at least once and in order per aggregate.
+ *
+ * <ul>
+ *   <li>An advisory lock elects one active relay, so more instances mean failover, not reordering.</li>
+ *   <li>A batch holds at most one event per aggregate (its oldest). Every event in it can therefore be
+ *       sent in parallel and fail on its own, and a later event still never overtakes an earlier one.</li>
+ *   <li>Crashing between the Kafka ack and the commit resends the event; consumers drop duplicates.</li>
+ * </ul>
+ */
+@Component
+public class OutboxRelay {
+
+    private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
+    private static final int BATCH_SIZE = 100;
+    private static final long LOCK_ID = 7_301_001;
+    /** Above the producer's delivery.timeout.ms, so the producer always settles first. */
+    private static final long SEND_TIMEOUT_SECONDS = 10;
+
+    private record Pending(long id, UUID aggregateId, String payload) {
+    }
+
+    private final JdbcClient jdbc;
+    private final KafkaTemplate<String, String> kafka;
+    private final TransactionTemplate transaction;
+    private final OutboxProperties properties;
+
+    OutboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, PlatformTransactionManager transactions,
+                OutboxProperties properties, MeterRegistry metrics) {
+        this.jdbc = jdbc;
+        this.kafka = kafka;
+        this.transaction = new TransactionTemplate(transactions);
+        this.properties = properties;
+        Gauge.builder("outbox.oldest.unpublished.seconds", this, OutboxRelay::lagSeconds)
+                .description("Age of the oldest event not yet in Kafka. Alert on this.")
+                .register(metrics);
+    }
+
+    /** Publishes until nothing is left, or until a batch makes no progress (broker down, or not the active relay). */
+    @Scheduled(fixedDelayString = "${app.outbox.poll-interval}")
+    public void drain() {
+        Integer published;
+        do {
+            published = transaction.execute(status -> publishBatch());
+        } while (published != null && published > 0);
+    }
+
+    @Scheduled(cron = "0 15 3 * * *")
+    void purge() {
+        jdbc.sql("delete from outbox where published_at < now() - make_interval(secs => :seconds)")
+                .param("seconds", (double) properties.retention().toSeconds())
+                .update();
+    }
+
+    private int publishBatch() {
+        boolean active = jdbc.sql("select pg_try_advisory_xact_lock(:id)").param("id", LOCK_ID).query(Boolean.class).single();
+        if (!active) {
+            return 0;
+        }
+        List<Pending> batch = jdbc.sql("""
+                        select id, aggregate_id, payload from outbox o
+                        where published_at is null
+                          and not exists (select 1 from outbox earlier
+                                          where earlier.aggregate_id = o.aggregate_id
+                                            and earlier.published_at is null and earlier.id < o.id)
+                        order by id limit :size""")
+                .param("size", BATCH_SIZE)
+                .query(Pending.class)
+                .list();
+        List<Long> published = send(batch);
+        if (!published.isEmpty()) {
+            jdbc.sql("update outbox set published_at = now() where id in (:ids)").param("ids", published).update();
+        }
+        return published.size();
+    }
+
+    private List<Long> send(List<Pending> batch) {
+        Map<Long, CompletableFuture<?>> inFlight = new LinkedHashMap<>();
+        for (Pending event : batch) {
+            try {
+                inFlight.put(event.id(), kafka.send(properties.topic(), event.aggregateId().toString(), event.payload()));
+            } catch (RuntimeException e) {
+                // send() itself blocks when there is no broker; do not pay that timeout for the whole batch
+                log.warn("Kafka unavailable, {} event(s) stay in the outbox: {}", batch.size() - inFlight.size(), e.toString());
+                break;
+            }
+        }
+        List<Long> published = new ArrayList<>();
+        inFlight.forEach((id, future) -> {
+            try {
+                future.get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                published.add(id);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                log.warn("Outbox event {} not published, will retry: {}", id, e.toString());
+            }
+        });
+        return published;
+    }
+
+    private double lagSeconds() {
+        return jdbc.sql("""
+                        select extract(epoch from now() - created_at) from outbox
+                        where published_at is null order by id limit 1""")
+                .query(Double.class)
+                .optional()
+                .orElse(0.0);
+    }
+}
