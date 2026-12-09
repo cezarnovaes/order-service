@@ -2,6 +2,7 @@ package com.cezar.orders.demo;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.UUID;
 import java.util.zip.GZIPInputStream;
 import org.postgresql.PGConnection;
 import org.slf4j.Logger;
@@ -19,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Fills an empty database with two years of a real shop's sales (see resources/demo/README.md). COPY streams
- * the files straight into PostgreSQL, so three quarters of a million rows take seconds. The application only
+ * the files straight into PostgreSQL, so three quarters of a million rows take about a minute. The application only
  * reports itself ready once this is done.
  */
 @Component
@@ -49,8 +50,8 @@ class DemoData implements ApplicationRunner {
         jdbc.execute("create temporary table stage_products (sku text, name text, price numeric) on commit drop");
         jdbc.execute("create temporary table stage_orders (invoice text, customer int, at timestamp, cancelled int) on commit drop");
         jdbc.execute("create temporary table stage_items (invoice text, sku text, quantity int, price numeric) on commit drop");
-        jdbc.execute("create temporary table stage_password (hash text) on commit drop");
-        jdbc.update("insert into stage_password values (?)", passwords.encode(PASSWORD));
+        jdbc.execute("create temporary table stage_password (hash text, unknown text) on commit drop");
+        jdbc.update("insert into stage_password values (?, ?)", passwords.encode(PASSWORD), passwords.encode(UUID.randomUUID().toString()));
         copy("products");
         copy("orders");
         copy("items");

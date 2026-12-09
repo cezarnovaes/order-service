@@ -74,6 +74,7 @@ class AuthController {
         }
         Instant now = clock.instant();
         var claims = JwtClaimsSet.builder()
+                .issuer(SecurityConfig.ISSUER)
                 .subject(Long.toString(account.id()))
                 .claim("roles", List.of(account.role()))
                 .issuedAt(now)

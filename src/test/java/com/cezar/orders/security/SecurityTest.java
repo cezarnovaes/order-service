@@ -10,12 +10,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cezar.orders.support.IntegrationTest;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import tools.jackson.databind.json.JsonMapper;
 
 class SecurityTest extends IntegrationTest {
@@ -24,6 +32,8 @@ class SecurityTest extends IntegrationTest {
     PasswordEncoder passwords;
     @Autowired
     JsonMapper json;
+    @Autowired
+    JwtEncoder jwts;
 
     private String emailOf(long id) {
         return jdbc.sql("select email from accounts where id = :id").param("id", id).query(String.class).single();
@@ -49,6 +59,25 @@ class SecurityTest extends IntegrationTest {
         mvc.perform(get("/api/v1/orders").header("Authorization", token + "x"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().exists("WWW-Authenticate"));
+    }
+
+    @Test
+    void anyone_can_sign_up_once_and_only_as_a_customer() throws Exception {
+        String email = UUID.randomUUID() + "@example.com";
+        String body = "{\"email\":\"%s\",\"password\":\"long enough\",\"role\":\"ADMIN\"}".formatted(email);
+        mvc.perform(post("/api/v1/accounts").contentType(APPLICATION_JSON).content(body)).andExpect(status().isCreated());
+        mvc.perform(post("/api/v1/accounts").contentType(APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        mvc.perform(post("/api/v1/auth/token").contentType(APPLICATION_JSON).content(credentials(email, "long enough"))).andExpect(status().isOk());
+        assertThat(jdbc.sql("select role from accounts where email = :e").param("e", email).query(String.class).single()).isEqualTo("CUSTOMER");
+        mvc.perform(post("/api/v1/accounts").contentType(APPLICATION_JSON).content(credentials("a@example.com", "short"))).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void a_token_signed_with_our_key_but_issued_by_someone_else_is_refused() throws Exception {
+        var claims = JwtClaimsSet.builder().issuer("elsewhere").subject("abc").claim("roles", List.of("ADMIN"))
+                .expiresAt(Instant.now().plusSeconds(60)).build();
+        String token = jwts.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
+        mvc.perform(get("/api/v1/orders").header("Authorization", "Bearer " + token)).andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -84,8 +113,10 @@ class SecurityTest extends IntegrationTest {
             "POST, /api/v1/products/1/restock",
             "POST, /api/v1/orders/00000000-0000-0000-0000-000000000000/ship",
             "GET,  /api/v1/payments/review",
+            "POST, /api/v1/payments/1/resolve",
             "GET,  /api/v1/reports/sales",
-            "POST, /api/v1/reconciliations"
+            "POST, /api/v1/reconciliations",
+            "GET,  /api/v1/demo/webhook"
     })
     void customers_cannot_do_admin_work(String method, String path) throws Exception {
         mvc.perform(request(HttpMethod.valueOf(method), path).with(customer(newCustomer()))).andExpect(status().isForbidden());

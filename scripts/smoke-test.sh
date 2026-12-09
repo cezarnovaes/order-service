@@ -26,7 +26,7 @@ id=$(jq -r .id <<<"$order")
 [ "$(place | jq -r .id)" = "$id" ] || fail "a retry created a second order"
 echo "ok  order placed once: $id"
 
-webhook=$(curl -fsS "$API/demo/webhook?orderId=$id&amount=$(jq -r .total <<<"$order")" -H "$customer")
+webhook=$(curl -fsS "$API/demo/webhook?orderId=$id&amount=$(jq -r .total <<<"$order")" -H "$admin")
 pay() {
   curl -fsS "$API/webhooks/payments" -H 'Content-Type: application/json' \
     -H "X-Signature: $(jq -r .signature <<<"$webhook")" -d "$(jq -r .body <<<"$webhook")" | jq -r .result
@@ -35,7 +35,7 @@ pay() {
 [ "$(pay)" = DUPLICATE ] || fail "a repeated webhook was not recognised"
 echo "ok  payment applied once"
 
-for _ in $(seq 30); do
+for _ in $(seq 60); do
   [ "$(units)" = $((before + 2)) ] && { echo "ok  sale reached the report through Kafka"; exit 0; }
   sleep 1
 done

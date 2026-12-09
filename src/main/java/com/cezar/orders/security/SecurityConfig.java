@@ -17,6 +17,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
@@ -26,6 +27,8 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
 
 @Configuration
 class SecurityConfig {
+
+    static final String ISSUER = "order-service";
 
     @Bean
     SecurityFilterChain api(HttpSecurity http,
@@ -40,13 +43,13 @@ class SecurityConfig {
                         .requestMatchers("/", "/index.html", "/assets/**", "/error").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/actuator/**").permitAll() // only reachable on the management port
-                        .requestMatchers(POST, "/api/v1/auth/token").permitAll()
+                        .requestMatchers(POST, "/api/v1/auth/token", "/api/v1/accounts").permitAll()
                         .requestMatchers(GET, "/api/v1/products/**").permitAll()
                         .requestMatchers(POST, "/api/v1/webhooks/payments").permitAll() // authenticated by HMAC
                         .requestMatchers("/api/v1/products/**", "/api/v1/payments/**", "/api/v1/reports/**",
-                                "/api/v1/reconciliations/**", "/api/v1/orders/*/ship").hasRole("ADMIN")
+                                "/api/v1/reconciliations/**", "/api/v1/demo/**", "/api/v1/orders/*/ship").hasRole("ADMIN")
                         .requestMatchers(POST, "/api/v1/orders").hasRole("CUSTOMER")
-                        .requestMatchers("/api/v1/orders/**", "/api/v1/demo/**").authenticated()
+                        .requestMatchers("/api/v1/orders/**").authenticated()
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(rolesConverter()))
                         .authenticationEntryPoint((req, res, e) -> errors.resolveException(req, res, null, e)))
@@ -67,7 +70,9 @@ class SecurityConfig {
 
     @Bean
     JwtDecoder jwtDecoder(JwtProperties properties) {
-        return NimbusJwtDecoder.withSecretKey(key(properties)).macAlgorithm(MacAlgorithm.HS256).build();
+        var decoder = NimbusJwtDecoder.withSecretKey(key(properties)).macAlgorithm(MacAlgorithm.HS256).build();
+        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(ISSUER));
+        return decoder;
     }
 
     @Bean

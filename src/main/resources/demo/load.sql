@@ -3,13 +3,14 @@
 insert into products (sku, name, price, stock)
 select sku, name, price, 50 + abs(hashtext(sku)) % 450 from stage_products;
 
--- The two best customers become the demo logins. Nobody can log in to the others: '!' is not a password hash.
+-- The two best customers become the demo logins. Nobody knows the password of the others.
 insert into accounts (email, password_hash, role)
 select case row_number() over (order by count(*) desc, customer)
            when 1 then 'ana@example.com'
            when 2 then 'bruno@example.com'
            else 'customer-' || customer || '@example.com' end,
-       case when row_number() over (order by count(*) desc, customer) <= 2 then (select hash from stage_password) else '!' end,
+       case when row_number() over (order by count(*) desc, customer) <= 2 then (select hash from stage_password)
+            else (select unknown from stage_password) end,
        'CUSTOMER'
 from stage_orders group by customer;
 
