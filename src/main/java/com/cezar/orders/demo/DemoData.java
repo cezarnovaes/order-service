@@ -7,8 +7,7 @@ import java.util.zip.GZIPInputStream;
 import org.postgresql.PGConnection;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.ConnectionCallback;
@@ -20,12 +19,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Fills an empty database with two years of a real shop's sales (see resources/demo/README.md). COPY streams
- * the files straight into PostgreSQL, so three quarters of a million rows take about a minute. The application only
- * reports itself ready once this is done.
+ * the files straight into PostgreSQL, so three quarters of a million rows take about a minute. This happens
+ * before the web server starts, so nobody sees a shop without its data.
  */
 @Component
 @Profile("demo")
-class DemoData implements ApplicationRunner {
+class DemoData implements SmartInitializingSingleton {
 
     private static final Logger log = LoggerFactory.getLogger(DemoData.class);
     private static final String PASSWORD = "demo1234";
@@ -40,7 +39,7 @@ class DemoData implements ApplicationRunner {
 
     @Override
     @Transactional
-    public void run(ApplicationArguments args) {
+    public void afterSingletonsInstantiated() {
         jdbc.execute("set local lock_timeout = 0");
         jdbc.execute("select pg_advisory_xact_lock(7301002)"); // two instances starting together load it once
         if (Boolean.TRUE.equals(jdbc.queryForObject("select exists (select 1 from accounts)", Boolean.class))) {

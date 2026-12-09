@@ -100,7 +100,9 @@ experiment('sale', async section => {
   const sold = results.filter(s => s === 201).length;
   const refused = results.filter(s => s === 409).length;
   const { stock } = await must(`/products/${product.id}`);
-  say(section, `${sold} sold, ${refused} politely refused, ${stock} left in stock.`, `Nobody bought a unit that did not exist. ${elapsed} ms.`);
+  const failed = results.length - sold - refused;
+  say(section, `${sold} sold, ${refused} politely refused, ${stock} left in stock.`,
+    `${sold + stock === 10 ? 'Every unit is accounted for.' : 'The units do not add up!'}${failed ? ` ${failed} requests failed.` : ''} ${elapsed} ms.`);
 });
 
 experiment('retry', async section => {
@@ -144,13 +146,14 @@ experiment('payment', async section => {
   rows.push(['Charged twice for one order', await reviewReason(repeated.id)]);
 
   fill(section, rows);
-  say(section, 'No charge was lost.', 'What cannot be applied waits for a refund instead of disappearing into an error log.');
+  const kept = rows.every(([, outcome]) => !outcome.startsWith('Not found'));
+  say(section, kept ? 'No charge was lost.' : 'A charge was lost!', 'What cannot be applied waits for a refund instead of disappearing into an error log.');
 });
 
 async function reviewReason(orderId) {
   const pending = await must('/payments/review', { as: 'admin' });
   const found = pending.find(p => p.orderId === orderId);
-  return found ? `Kept for review: ${found.reason}` : 'Applied';
+  return found ? `Kept for review: ${found.reason}` : 'Not found';
 }
 
 experiment('reconcile', async section => {
