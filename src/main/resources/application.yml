@@ -83,6 +83,7 @@ app:
   kafka-check-interval: 5s
   order:
     payment-window: 30m
+    max-unpaid: 10
     expiry-interval: 30s
   outbox:
     topic: orders.events

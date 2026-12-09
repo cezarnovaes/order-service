@@ -63,6 +63,8 @@ public class PlaceOrder {
             return replay(customerId, idempotencyKey, fingerprint);
         }
 
+        refuseHoarding(customerId);
+
         List<OrderItem> items = new ArrayList<>();
         cart.forEach((productId, quantity) -> {
             var reserved = stock.reserve(productId, quantity);
@@ -87,6 +89,14 @@ public class PlaceOrder {
                 .param("fingerprint", fingerprint)
                 .param("orderId", orderId)
                 .update() == 1;
+    }
+
+    /** Unpaid orders hold stock for nothing. Simultaneous requests may slip past by a few, which does no harm. */
+    private void refuseHoarding(long customerId) {
+        if (properties.maxUnpaid() > 0
+                && orders.countByCustomerIdAndStatus(customerId, OrderStatus.PENDING_PAYMENT) >= properties.maxUnpaid()) {
+            throw new DomainException(HttpStatus.CONFLICT, "TOO_MANY_UNPAID_ORDERS", "Pay or cancel an order before placing another");
+        }
     }
 
     private Result replay(long customerId, String key, String fingerprint) {
