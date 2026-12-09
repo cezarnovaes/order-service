@@ -60,6 +60,7 @@ class ProductApiTest extends IntegrationTest {
                 .andExpect(jsonPath("$.stock").value(10))
                 .andExpect(jsonPath("$.version").value(1));
         mvc.perform(get("/api/v1/products/{id}", id)).andExpect(status().isNotFound()); // no longer on sale
+        mvc.perform(get("/api/v1/products/{id}", id).with(admin())).andExpect(jsonPath("$.version").value(1));
 
         // another admin, who read the product before that change
         mvc.perform(put("/api/v1/products/{id}", id).with(admin()).contentType(APPLICATION_JSON)

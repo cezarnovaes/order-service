@@ -2,6 +2,7 @@ package com.cezar.orders.catalog;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
@@ -52,13 +53,13 @@ class ProductController {
     record NewProduct(
             @NotBlank @Size(max = 64) String sku,
             @NotBlank @Size(max = 200) String name,
-            @NotNull @Positive @Digits(integer = 10, fraction = 2) BigDecimal price,
+            @NotNull @Positive @Digits(integer = 6, fraction = 2) BigDecimal price,
             @PositiveOrZero @Max(1_000_000) int stock) {
     }
 
     record ProductChange(
             @NotBlank @Size(max = 200) String name,
-            @NotNull @Positive @Digits(integer = 10, fraction = 2) BigDecimal price,
+            @NotNull @Positive @Digits(integer = 6, fraction = 2) BigDecimal price,
             @NotNull Boolean active,
             @NotNull Integer version) {
     }
@@ -75,10 +76,10 @@ class ProductController {
         return new ProductPage(found.map(ProductView::of).getContent(), page, found.getTotalPages(), found.getTotalElements());
     }
 
-    @Operation(summary = "Read one product")
+    @Operation(summary = "Read one product", description = "Only administrators see a product that is no longer on sale.")
     @GetMapping("/{id}")
-    ProductView get(@PathVariable long id) {
-        return ProductView.of(service.onSale(id));
+    ProductView get(@PathVariable long id, HttpServletRequest request) {
+        return ProductView.of(request.isUserInRole("ADMIN") ? service.get(id) : service.onSale(id));
     }
 
     @Operation(summary = "Add a product (admin)")
