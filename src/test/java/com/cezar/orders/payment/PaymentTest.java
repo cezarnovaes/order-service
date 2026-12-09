@@ -140,6 +140,18 @@ class PaymentTest extends IntegrationTest {
     }
 
     @Test
+    void the_review_list_comes_in_pages() throws Exception {
+        payments.record(charge(UUID.randomUUID(), "1.00"));
+        payments.record(charge(UUID.randomUUID(), "1.00"));
+        long newest = jdbc.sql("select max(id) from payments where status = 'REVIEW'").query(Long.class).single();
+        mvc.perform(get("/api/v1/payments/review").param("limit", "1").with(admin()))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(newest));
+        mvc.perform(get("/api/v1/payments/review").param("limit", "1").param("before", Long.toString(newest)).with(admin()))
+                .andExpect(jsonPath("$[0].id").value(Matchers.lessThan((int) newest)));
+    }
+
+    @Test
     void one_charge_cannot_pay_two_orders() {
         Order first = newOrder();
         Order second = newOrder();

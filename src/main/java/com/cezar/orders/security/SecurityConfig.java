@@ -10,6 +10,8 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -32,7 +34,9 @@ class SecurityConfig {
 
     @Bean
     SecurityFilterChain api(HttpSecurity http,
-                            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errors) throws Exception {
+                            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errors,
+                            Environment environment) throws Exception {
+        boolean demo = environment.matchesProfiles("demo");
         return http
                 // Safe to disable: bearer tokens only, no cookie for a foreign site to ride on.
                 .csrf(csrf -> csrf.disable())
@@ -40,7 +44,9 @@ class SecurityConfig {
                 .headers(h -> h.contentSecurityPolicy(csp -> csp.policyDirectives(
                         "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/", "/index.html", "/assets/**", "/error").permitAll()
+                        .requestMatchers("/error").permitAll()
+                        // The demo page shows its passwords, so it must not be served anywhere else
+                        .requestMatchers("/", "/index.html", "/assets/**").access((who, where) -> new AuthorizationDecision(demo))
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/actuator/**").permitAll() // only reachable on the management port
                         .requestMatchers(POST, "/api/v1/auth/token", "/api/v1/accounts").permitAll()
