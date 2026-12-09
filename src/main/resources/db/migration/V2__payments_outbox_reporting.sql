@@ -11,21 +11,27 @@ create table payments (
                                   ('UNKNOWN_ORDER', 'AMOUNT_MISMATCH', 'ORDER_CANCELLED', 'ALREADY_PAID')),
     occurred_at       timestamptz    not null,
     received_at       timestamptz    not null default now(),
+    -- How a REVIEW payment was settled: refunded, applied by hand...
+    resolved_at       timestamptz,
+    resolved_by       bigint references accounts (id),
+    resolution        text,
     check ((status = 'REVIEW') = (review_reason is not null))
 );
 create index payments_occurred_idx on payments (occurred_at);
-create index payments_review_idx on payments (id desc) where status = 'REVIEW';
+create index payments_review_idx on payments (id desc) where status = 'REVIEW' and resolved_at is null;
 -- At most one payment can ever be applied to an order.
 create unique index payments_one_applied_per_order on payments (order_id) where status = 'APPLIED';
 
 create table outbox (
-    id           bigint generated always as identity primary key,
-    event_id     uuid        not null unique,
-    aggregate_id uuid        not null,
-    type         text        not null,
-    payload      text        not null,
-    created_at   timestamptz not null default now(),
-    published_at timestamptz
+    id              bigint generated always as identity primary key,
+    event_id        uuid        not null unique,
+    aggregate_id    uuid        not null,
+    type            text        not null,
+    payload         text        not null,
+    created_at      timestamptz not null default now(),
+    attempts        integer     not null default 0,
+    next_attempt_at timestamptz not null default now(),
+    published_at    timestamptz
 );
 create index outbox_unpublished_idx on outbox (aggregate_id, id) where published_at is null;
 create index outbox_unpublished_order_idx on outbox (id) where published_at is null;
@@ -40,8 +46,8 @@ create table processed_events (
 create table daily_product_sales (
     day        date           not null,
     product_id bigint         not null references products (id),
-    units      bigint         not null,
-    revenue    numeric(16, 2) not null,
+    units      bigint         not null check (units > 0),
+    revenue    numeric(16, 2) not null check (revenue > 0),
     primary key (day, product_id)
 );
 
@@ -62,6 +68,7 @@ create table settlement_lines (
     amount            numeric(14, 2) not null,
     primary key (run_id, gateway_reference)
 );
+create index settlement_lines_reference_idx on settlement_lines (gateway_reference);
 
 create table settlement_discrepancies (
     id                bigint generated always as identity primary key,
@@ -69,7 +76,8 @@ create table settlement_discrepancies (
     gateway_reference text   not null,
     order_id          uuid,
     kind              text   not null check (kind in
-                                             ('MISSING_PAYMENT', 'MISSING_IN_SETTLEMENT', 'AMOUNT_MISMATCH', 'REFUND_DUE')),
+                                             ('MISSING_PAYMENT', 'MISSING_IN_SETTLEMENT', 'AMOUNT_MISMATCH', 'REFUND_DUE',
+                                              'SETTLED_TWICE')),
     recorded_amount   numeric(14, 2),
     settled_amount    numeric(14, 2)
 );

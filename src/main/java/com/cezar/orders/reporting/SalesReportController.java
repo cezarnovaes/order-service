@@ -8,6 +8,8 @@ import java.time.LocalDate;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -36,6 +38,7 @@ class SalesReportController {
     @Operation(summary = "Paid sales per UTC day and the ten best sellers (admin)",
             description = "Read from a projection fed by Kafka, so it lags the orders by about a second.")
     @GetMapping("/sales")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ) // both queries see the same moment
     Report sales(@RequestParam LocalDate from, @RequestParam LocalDate to) {
         if (from.isAfter(to) || from.plusYears(1).isBefore(to)) {
             throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_PERIOD", "'from' must not be after 'to', one year at most");

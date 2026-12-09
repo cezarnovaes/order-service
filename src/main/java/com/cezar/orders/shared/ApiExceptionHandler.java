@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.dao.TransientDataAccessException;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -65,6 +66,13 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .header(HttpHeaders.RETRY_AFTER, "1")
                 .body(problem(HttpStatus.SERVICE_UNAVAILABLE, "BUSY", "The service is busy; retry shortly"));
+    }
+
+    /** Spring does not know PostgreSQL's code for a lock timeout when the statement is plain JDBC. */
+    @ExceptionHandler(UncategorizedSQLException.class)
+    ResponseEntity<ProblemDetail> uncategorized(UncategorizedSQLException e) {
+        boolean lockTimeout = e.getSQLException() != null && "55P03".equals(e.getSQLException().getSQLState());
+        return lockTimeout ? busy(e) : unexpected(e);
     }
 
     @ExceptionHandler(Exception.class)

@@ -9,8 +9,10 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import org.apache.kafka.common.errors.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -25,6 +27,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>An advisory lock elects one active relay, so more instances mean failover, not reordering.</li>
  *   <li>A batch holds at most one event per aggregate (its oldest). Every event in it can therefore be
  *       sent in parallel and fail on its own, and a later event still never overtakes an earlier one.</li>
+ *   <li>A failed event steps aside for a while, so events that keep failing cannot fill every batch.</li>
  *   <li>Crashing between the Kafka ack and the commit resends the event; consumers drop duplicates.</li>
  * </ul>
  */
@@ -79,7 +82,7 @@ public class OutboxRelay {
         }
         List<Pending> batch = jdbc.sql("""
                         select id, aggregate_id, payload from outbox o
-                        where published_at is null
+                        where published_at is null and next_attempt_at <= now()
                           and not exists (select 1 from outbox earlier
                                           where earlier.aggregate_id = o.aggregate_id
                                             and earlier.published_at is null and earlier.id < o.id)
@@ -87,36 +90,49 @@ public class OutboxRelay {
                 .param("size", BATCH_SIZE)
                 .query(Pending.class)
                 .list();
-        List<Long> published = send(batch);
+        List<Long> published = new ArrayList<>();
+        List<Long> failed = new ArrayList<>();
+        send(batch).forEach((id, future) -> (arrived(id, future) ? published : failed).add(id));
         if (!published.isEmpty()) {
             jdbc.sql("update outbox set published_at = now() where id in (:ids)").param("ids", published).update();
+        }
+        if (!failed.isEmpty()) {
+            jdbc.sql("""
+                            update outbox set attempts = attempts + 1,
+                                next_attempt_at = now() + least(power(2, attempts), 30) * interval '1 second'
+                            where id in (:ids)""")
+                    .param("ids", failed)
+                    .update();
         }
         return published.size();
     }
 
-    private List<Long> send(List<Pending> batch) {
+    private Map<Long, CompletableFuture<?>> send(List<Pending> batch) {
         Map<Long, CompletableFuture<?>> inFlight = new LinkedHashMap<>();
         for (Pending event : batch) {
             try {
                 inFlight.put(event.id(), kafka.send(properties.topic(), event.aggregateId().toString(), event.payload()));
             } catch (RuntimeException e) {
-                // send() itself blocks when there is no broker; do not pay that timeout for the whole batch
-                log.warn("Kafka unavailable, {} event(s) stay in the outbox: {}", batch.size() - inFlight.size(), e.toString());
-                break;
+                inFlight.put(event.id(), CompletableFuture.failedFuture(e));
+                if (NestedExceptionUtils.getMostSpecificCause(e) instanceof TimeoutException) {
+                    break; // no broker: send() itself blocks, so do not pay that for the whole batch
+                }
             }
         }
-        List<Long> published = new ArrayList<>();
-        inFlight.forEach((id, future) -> {
-            try {
-                future.get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-                published.add(id);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } catch (Exception e) {
-                log.warn("Outbox event {} not published, will retry: {}", id, e.toString());
-            }
-        });
-        return published;
+        return inFlight;
+    }
+
+    private static boolean arrived(Long id, CompletableFuture<?> future) {
+        try {
+            future.get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception e) {
+            log.warn("Outbox event {} not published, will retry: {}", id, e.toString());
+            return false;
+        }
     }
 
     private double lagSeconds() {

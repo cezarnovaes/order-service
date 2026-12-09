@@ -1,6 +1,7 @@
 package com.cezar.orders.reporting;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -18,15 +19,19 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class SalesProjectionTest extends IntegrationTest {
 
@@ -42,6 +47,8 @@ class SalesProjectionTest extends IntegrationTest {
     KafkaTemplate<String, String> kafka;
     @Autowired
     KafkaConnectionDetails connection;
+    @Autowired
+    TransactionTemplate transaction;
 
     private record Sales(long units, BigDecimal revenue) {
     }
@@ -90,29 +97,79 @@ class SalesProjectionTest extends IntegrationTest {
         assertThat(salesOf(product).units()).isEqualTo(2);
     }
 
-    @Test
-    void a_message_nobody_understands_is_set_aside_and_does_not_block_the_queue() {
-        long product = newProduct("10.00", 10);
-        String key = UUID.randomUUID().toString(); // one key, one partition: the good event is behind the bad one
-        kafka.send("orders.events", key, "poison " + key);
-        kafka.send("orders.events", key, """
-                {"eventId":"%s","type":"OrderPaid","data":{"paidAt":"2026-01-01T00:00:00Z",
-                 "items":[{"productId":%d,"sku":"x","quantity":1,"unitPrice":10.00}]}}""".formatted(UUID.randomUUID(), product));
+    private static String paid(String eventId, String... items) {
+        return """
+                {"eventId":"%s","type":"OrderPaid","data":{"paidAt":"2026-01-01T00:00:00Z","items":[%s]}}"""
+                .formatted(eventId, String.join(",", items));
+    }
 
-        await().atMost(Duration.ofSeconds(20)).until(() -> salesOf(product).units() == 1);
+    private static String item(long product, String quantity, String price) {
+        return "{\"productId\":%d,\"quantity\":%s,\"unitPrice\":%s}".formatted(product, quantity, price);
+    }
+
+    /** One key means one partition, so the good event is always queued behind the bad ones. */
+    @Test
+    void messages_that_can_never_work_are_set_aside_and_do_not_block_the_queue() {
+        long product = newProduct("10.00", 10);
+        String key = UUID.randomUUID().toString();
+        List<String> hopeless = List.of(
+                "not json " + key,
+                paid(UUID.randomUUID().toString(), item(product, "1", "null")),
+                paid(UUID.randomUUID().toString(), item(product, "1", "\"cheap\"")),
+                paid(UUID.randomUUID().toString(), item(product, "-5", "10.00")),
+                paid(UUID.randomUUID().toString(), item(Long.MAX_VALUE, "1", "10.00"))); // no such product
+        hopeless.forEach(message -> kafka.send("orders.events", key, message));
+        kafka.send("orders.events", key, paid(UUID.randomUUID().toString(), item(product, "1", "10.00")));
+
+        await().atMost(Duration.ofSeconds(20)).until(() -> salesOf(product).units() > 0);
+        assertThat(salesOf(product).units()).isEqualTo(1);
+
+        Set<String> setAside = new HashSet<>();
         try (var consumer = new KafkaConsumer<>(Map.of(
                 "bootstrap.servers", String.join(",", connection.getBootstrapServers()),
                 "group.id", UUID.randomUUID().toString(),
                 "auto.offset.reset", "earliest"), new StringDeserializer(), new StringDeserializer())) {
             consumer.subscribe(List.of("orders.events-dlt"));
             await().atMost(Duration.ofSeconds(20)).until(() -> {
-                for (var message : consumer.poll(Duration.ofMillis(500))) {
-                    if (message.value().equals("poison " + key)) {
-                        return true;
-                    }
-                }
-                return false;
+                consumer.poll(Duration.ofMillis(500)).forEach(m -> setAside.add(m.value()));
+                return setAside.containsAll(hopeless);
             });
+        }
+    }
+
+    /** If the event were marked as handled although its numbers were not added, a retry would skip it. */
+    @Test
+    void an_event_counts_completely_or_not_at_all() {
+        long product = newProduct("10.00", 10);
+        String eventId = UUID.randomUUID().toString();
+
+        assertThatThrownBy(() -> projection.on(paid(eventId, item(product, "1", "10.00"), item(Long.MAX_VALUE, "1", "10.00"))))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(salesOf(product).units()).isZero();
+
+        projection.on(paid(eventId, item(product, "1", "10.00")));
+        assertThat(salesOf(product).units()).isEqualTo(1);
+    }
+
+    @Test
+    void a_database_that_is_stuck_only_delays_the_count() throws Exception {
+        long product = newProduct("10.00", 10);
+        projection.on(paid(UUID.randomUUID().toString(), item(product, "1", "10.00")));
+
+        transaction.executeWithoutResult(status -> {
+            jdbc.sql("select units from daily_product_sales where product_id = :id for update").param("id", product).query(Long.class).single();
+            kafka.send("orders.events", "k", paid(UUID.randomUUID().toString(), item(product, "1", "10.00")));
+            pause(Duration.ofSeconds(7)); // longer than the consumer's lock timeout, so its first attempt fails
+        });
+
+        await().atMost(Duration.ofSeconds(30)).until(() -> salesOf(product).units() == 2);
+    }
+
+    private static void pause(Duration time) {
+        try {
+            Thread.sleep(time);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
         }
     }
 

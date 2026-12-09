@@ -34,11 +34,15 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka:/var/lib/kafka/data
     ports:
       - "127.0.0.1:${KAFKA_PORT:-9092}:9092"
 
   app:
     build: .
+    image: order-service
     environment:
       SPRING_PROFILES_ACTIVE: demo
       DB_HOST: postgres
@@ -55,3 +59,4 @@ services:
 
 volumes:
   postgres:
+  kafka:

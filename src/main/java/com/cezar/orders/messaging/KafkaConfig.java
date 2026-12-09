@@ -1,4 +1,4 @@
-package com.cezar.orders.reporting;
+package com.cezar.orders.messaging;
 
 import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.beans.factory.annotation.Value;

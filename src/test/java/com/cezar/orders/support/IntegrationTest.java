@@ -2,6 +2,7 @@ package com.cezar.orders.support;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
+import com.cezar.orders.messaging.KafkaConnection;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -58,9 +59,13 @@ public abstract class IntegrationTest {
     @Autowired
     protected TestClock clock;
 
+    @Autowired
+    private KafkaConnection kafkaConnection;
+
     @BeforeEach
-    void resetClock() {
+    void prepare() {
         clock.reset();
+        kafkaConnection.ensure(); // what the scheduler does in production
     }
 
     protected long newCustomer() {

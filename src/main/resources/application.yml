@@ -30,8 +30,16 @@ spring:
       group-id: sales-projection
       auto-offset-reset: earliest
       enable-auto-commit: false
+    # KafkaConnection takes care of both, so that the application also starts without a broker
+    admin:
+      auto-create: false
     listener:
+      auto-startup: false
       ack-mode: record
+  task:
+    scheduling:
+      pool:
+        size: 3 # a relay waiting for Kafka must not delay the order expiry
   mvc:
     problemdetails:
       enabled: true
@@ -69,6 +77,7 @@ app:
   payment:
     webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
     tolerance: 5m
+  kafka-check-interval: 5s
   order:
     payment-window: 30m
     expiry-interval: 30s

@@ -1,5 +1,6 @@
 package com.cezar.orders.reporting;
 
+import com.cezar.orders.messaging.MalformedEventException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -9,8 +10,9 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -30,17 +32,24 @@ class SalesProjection {
 
     private final JdbcClient jdbc;
     private final JsonMapper json;
+    private final TransactionTemplate transaction;
 
-    SalesProjection(JdbcClient jdbc, JsonMapper json) {
+    SalesProjection(JdbcClient jdbc, JsonMapper json, TransactionTemplate transaction) {
         this.jdbc = jdbc;
         this.json = json;
+        this.transaction = transaction;
     }
 
-    @Transactional
     @KafkaListener(topics = "${app.outbox.topic}")
-    public void on(String message) {
+    void on(String message) {
         Sale sale = parse(message);
-        if (sale == null || !firstTime(sale.eventId())) {
+        if (sale != null) {
+            transaction.executeWithoutResult(status -> count(sale));
+        }
+    }
+
+    private void count(Sale sale) {
+        if (!firstTime(sale.eventId())) {
             return;
         }
         LocalDate day = LocalDate.ofInstant(sale.paidAt(), ZoneOffset.UTC);
@@ -59,6 +68,18 @@ class SalesProjection {
         }
     }
 
+    private boolean firstTime(UUID eventId) {
+        return jdbc.sql("insert into processed_events (event_id) values (:id) on conflict do nothing")
+                .param("id", eventId)
+                .update() == 1;
+    }
+
+    /** Kafka keeps messages for a week by default, so nothing this old can be delivered again. */
+    @Scheduled(cron = "0 30 3 * * *")
+    void forgetOldEvents() {
+        jdbc.sql("delete from processed_events where processed_at < now() - interval '30 days'").update();
+    }
+
     /** @return null for event types this projection does not care about */
     private Sale parse(String message) {
         try {
@@ -68,8 +89,7 @@ class SalesProjection {
             }
             JsonNode data = event.required("data");
             List<Line> lines = data.required("items").valueStream()
-                    .map(i -> new Line(i.required("productId").asLong(), i.required("quantity").asInt(),
-                            i.required("unitPrice").decimalValue()))
+                    .map(SalesProjection::line)
                     .sorted(Comparator.comparingLong(Line::productId)) // same lock order in every consumer
                     .toList();
             return new Sale(UUID.fromString(event.required("eventId").asString()),
@@ -79,9 +99,14 @@ class SalesProjection {
         }
     }
 
-    private boolean firstTime(UUID eventId) {
-        return jdbc.sql("insert into processed_events (event_id) values (:id) on conflict do nothing")
-                .param("id", eventId)
-                .update() == 1;
+    private static Line line(JsonNode item) {
+        JsonNode productId = item.required("productId");
+        JsonNode quantity = item.required("quantity");
+        JsonNode unitPrice = item.required("unitPrice");
+        if (!productId.isIntegralNumber() || !quantity.canConvertToInt() || quantity.asInt() <= 0
+                || !unitPrice.isNumber() || unitPrice.decimalValue().signum() <= 0) {
+            throw new IllegalArgumentException("Invalid line " + item);
+        }
+        return new Line(productId.asLong(), quantity.asInt(), unitPrice.decimalValue());
     }
 }

@@ -90,7 +90,9 @@ class OutboxTest extends IntegrationTest {
 
         relayRefusing(p -> true).drain();
         assertThat(pending()).isEqualTo(2);
+        assertThat(sent).isEmpty();
 
+        skipTheWait();
         relayRefusing(p -> false).drain();
         assertThat(pending()).isZero();
         assertThat(sent).hasSize(2);
@@ -106,10 +108,42 @@ class OutboxTest extends IntegrationTest {
         relayRefusing(p -> p.contains("stuck-1")).drain();
         assertThat(sent).singleElement().asString().contains("other");
 
+        skipTheWait();
         relayRefusing(p -> false).drain();
         assertThat(sent).hasSize(3);
         assertThat(sent.get(1)).contains("stuck-1");
         assertThat(sent.get(2)).contains("stuck-2");
+    }
+
+    @Test
+    void a_hundred_events_that_keep_failing_do_not_starve_the_next_one() {
+        for (int i = 0; i < 100; i++) { // a full batch
+            append(UUID.randomUUID(), "broken");
+        }
+        append(UUID.randomUUID(), "healthy");
+
+        OutboxRelay relay = relayRefusing(p -> p.contains("broken"));
+        relay.drain();
+        relay.drain();
+
+        assertThat(sent).singleElement().asString().contains("healthy");
+        jdbc.sql("delete from outbox where published_at is null").update();
+    }
+
+    /** The real Kafka client refuses this one on the spot, instead of failing later like a network error. */
+    @Test
+    void an_event_too_big_for_kafka_does_not_block_the_queue() {
+        append(UUID.randomUUID(), "x".repeat(2_000_000));
+        append(UUID.randomUUID(), "healthy");
+
+        relay.drain();
+
+        assertThat(pending()).isEqualTo(1);
+        jdbc.sql("delete from outbox where published_at is null").update();
+    }
+
+    private void skipTheWait() {
+        jdbc.sql("update outbox set next_attempt_at = now()").update();
     }
 
     @Test
@@ -132,7 +166,8 @@ class OutboxTest extends IntegrationTest {
     void purging_keeps_recent_and_unpublished_events() {
         UUID old = UUID.randomUUID();
         append(old, "old");
-        append(UUID.randomUUID(), "recent");
+        UUID recent = UUID.randomUUID();
+        append(recent, "recent");
         relayRefusing(p -> false).drain();
         jdbc.sql("update outbox set published_at = now() - interval '8 days' where aggregate_id = :id").param("id", old).update();
         UUID unpublished = UUID.randomUUID();
@@ -141,6 +176,7 @@ class OutboxTest extends IntegrationTest {
         relay.purge();
 
         assertThat(count("outbox where aggregate_id = :p", old)).isZero();
+        assertThat(count("outbox where aggregate_id = :p", recent)).isEqualTo(1);
         assertThat(count("outbox where aggregate_id = :p", unpublished)).isEqualTo(1);
     }
 }
