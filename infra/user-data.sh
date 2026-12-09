@@ -1,0 +1,63 @@
+#!/bin/bash
+# Runs once, when the instance is created. Deployments run /opt/order-service/deploy.sh <tag>.
+set -euo pipefail
+fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+dnf install -y docker
+systemctl enable --now docker
+mkdir -p /usr/local/lib/docker/cli-plugins /opt/${name}
+curl -fsSL https://github.com/docker/compose/releases/download/v2.40.0/docker-compose-linux-x86_64 \
+  -o /usr/local/lib/docker/cli-plugins/docker-compose
+chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+
+cat > /opt/${name}/compose.yaml <<'EOF'
+services:
+  kafka:
+    image: apache/kafka:4.1.0
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xmx384m
+    volumes:
+      - kafka:/var/lib/kafka/data
+  app:
+    image: ghcr.io/${repository}:$${TAG}
+    restart: unless-stopped
+    env_file: app.env
+    ports:
+      - "8080:8080"
+    depends_on:
+      - kafka
+volumes:
+  kafka:
+EOF
+
+cat > /opt/${name}/deploy.sh <<'EOF'
+#!/bin/bash
+set -euo pipefail
+cd /opt/${name}
+export TAG="$1"
+umask 077
+secret() { aws ssm get-parameter --region ${region} --with-decryption --name "/${name}/$1" --query Parameter.Value --output text; }
+{
+  echo "SPRING_PROFILES_ACTIVE=demo"
+  echo "DB_HOST=${db_host}"
+  echo "DB_PORT=5432"
+  echo "KAFKA_BOOTSTRAP_SERVERS=kafka:9092"
+  for key in DB_PASSWORD JWT_SECRET PAYMENT_WEBHOOK_SECRET; do echo "$key=$(secret $key)"; done
+} > app.env
+docker compose pull app
+docker compose up --detach --wait --wait-timeout 180
+docker image prune --force
+EOF
+chmod 700 /opt/${name}/deploy.sh
