@@ -9,6 +9,7 @@ RUN ./mvnw -q -B -DskipTests package \
     && java -Djarmode=tools -jar target/order-service-*.jar extract --layers --destination /layers --launcher
 
 FROM eclipse-temurin:25-jre-alpine
+LABEL org.opencontainers.image.source=https://github.com/cezarnovaes/order-service
 RUN adduser -D -H app
 USER app
 WORKDIR /app
