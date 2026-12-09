@@ -6,7 +6,6 @@ import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -19,7 +18,6 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 class ReconciliationService {
-
 
     enum Kind {
         /** The gateway settled a charge we never heard of: a webhook was lost. */
@@ -47,31 +45,35 @@ class ReconciliationService {
         this.batch = batch;
     }
 
+    /**
+     * One run per period. A corrected file replaces the previous one; the same file again is only compared again,
+     * because a late webhook may have fixed something since.
+     */
     @Transactional
     Run reconcile(Instant from, Instant to, byte[] content) {
+        record Upload(long id, boolean changed) {
+        }
         List<SettlementFile.Line> lines = SettlementFile.parse(content);
-        String checksum = Hashing.sha256(content);
-        Optional<Long> created = jdbc.sql("""
+        // The upsert locks the run, so two uploads for one period take turns
+        Upload upload = jdbc.sql("""
                         insert into settlement_runs (checksum, period_from, period_to, line_count)
                         values (:checksum, :from, :to, :count)
-                        on conflict do nothing returning id""")
-                .param("checksum", checksum)
+                        on conflict (period_from, period_to) do update
+                            set checksum = excluded.checksum, line_count = excluded.line_count
+                        returning id, old.checksum is distinct from new.checksum as changed""")
+                .param("checksum", Hashing.sha256(content))
                 .param("from", Timestamp.from(from))
                 .param("to", Timestamp.from(to))
                 .param("count", lines.size())
-                .query(Long.class)
-                .optional();
-
-        // Sending the same file again does not load it twice, but does compare again: a late webhook may
-        // have fixed something since.
-        long runId = created.orElseGet(() -> lockExistingRun(checksum, from, to));
-        if (created.isPresent()) {
-            load(runId, lines);
-        } else {
-            jdbc.sql("delete from settlement_discrepancies where run_id = :run").param("run", runId).update();
+                .query(Upload.class)
+                .single();
+        jdbc.sql("delete from settlement_discrepancies where run_id = :run").param("run", upload.id()).update();
+        if (upload.changed()) {
+            jdbc.sql("delete from settlement_lines where run_id = :run").param("run", upload.id()).update();
+            load(upload.id(), lines);
         }
-        compare(runId);
-        return get(runId, 0);
+        compare(upload.id());
+        return get(upload.id(), 0);
     }
 
     @Transactional(readOnly = true)
@@ -98,18 +100,6 @@ class ReconciliationService {
         return new Run(runId, header.from(), header.to(), header.lines(), count, found);
     }
 
-    /** Locked, so two uploads of one file cannot rebuild its discrepancies at the same time. */
-    private long lockExistingRun(String checksum, Instant from, Instant to) {
-        return jdbc.sql("""
-                        select id from settlement_runs
-                        where checksum = :checksum and period_from = :from and period_to = :to for update""")
-                .param("checksum", checksum)
-                .param("from", Timestamp.from(from))
-                .param("to", Timestamp.from(to))
-                .query(Long.class)
-                .single();
-    }
-
     private void load(long runId, List<SettlementFile.Line> lines) {
         batch.batchUpdate("insert into settlement_lines (run_id, gateway_reference, amount) values (?, ?, ?)",
                 lines.stream().map(line -> new Object[]{runId, line.gatewayReference(), line.amount()}).toList());
@@ -117,35 +107,46 @@ class ReconciliationService {
 
     /**
      * Midnight is the trap: a charge made at 23:59 is often settled in the next day's file. So a line is looked up
-     * among all our payments, whatever their date, and a payment is missing only if no other day's file has it either. Files for overlapping
-     * periods are versions of each other (a corrected file), and do not count.
+     * among all our payments, whatever their date, and a payment is missing only if no other day's file has it either.
+     * Only files of separate periods are looked at: a weekly file naturally repeats the daily ones.
      */
     private void compare(long runId) {
         jdbc.sql("""
                         insert into settlement_discrepancies
                             (run_id, gateway_reference, order_id, kind, recorded_amount, settled_amount)
-                        select s.run_id, s.gateway_reference, p.order_id, kind, p.amount, s.amount
-                        from settlement_lines s
-                        join settlement_runs r on r.id = s.run_id
-                        left join payments p on p.gateway_reference = s.gateway_reference
-                        cross join lateral (select case
-                            when p.id is null then 'MISSING_PAYMENT'
-                            when exists (select 1 from settlement_lines other join settlement_runs o on o.id = other.run_id
-                                         where other.gateway_reference = s.gateway_reference
-                                           and (o.period_to <= r.period_from or o.period_from >= r.period_to))
-                                then 'SETTLED_TWICE'
-                            when p.status = 'REVIEW' and p.resolved_at is null then 'REFUND_DUE'
-                            when p.amount <> s.amount then 'AMOUNT_MISMATCH'
-                        end as kind) problem
-                        where s.run_id = :run and kind is not null
-                        union all
-                        select r.id, p.gateway_reference, p.order_id, 'MISSING_IN_SETTLEMENT', p.amount, null
-                        from settlement_runs r
-                        join payments p on p.occurred_at >= r.period_from and p.occurred_at < r.period_to
-                        where r.id = :run
-                          and not exists (select 1 from settlement_lines s join settlement_runs o on o.id = s.run_id
-                                          where s.gateway_reference = p.gateway_reference
-                                            and (o.id = r.id or o.period_to <= r.period_from or o.period_from >= r.period_to))""")
+                        with candidates as (
+                            select gateway_reference from settlement_lines where run_id = :run
+                            union
+                            select p.gateway_reference
+                            from settlement_runs r
+                            join payments p on p.occurred_at >= r.period_from and p.occurred_at < r.period_to
+                            where r.id = :run),
+                        other_days as (
+                            select distinct c.gateway_reference
+                            from candidates c
+                            join settlement_lines s on s.gateway_reference = c.gateway_reference
+                            join settlement_runs o on o.id = s.run_id
+                            join settlement_runs r on o.period_to <= r.period_from or o.period_from >= r.period_to
+                            where r.id = :run),
+                        compared as (
+                            select s.gateway_reference, p.order_id, p.amount as recorded, s.amount as settled, case
+                                when p.id is null then 'MISSING_PAYMENT'
+                                when o.gateway_reference is not null then 'SETTLED_TWICE'
+                                when p.status = 'REVIEW' and p.resolved_at is null then 'REFUND_DUE'
+                                when p.amount <> s.amount then 'AMOUNT_MISMATCH' end as kind
+                            from settlement_lines s
+                            left join payments p on p.gateway_reference = s.gateway_reference
+                            left join other_days o on o.gateway_reference = s.gateway_reference
+                            where s.run_id = :run
+                            union all
+                            select p.gateway_reference, p.order_id, p.amount, null, 'MISSING_IN_SETTLEMENT'
+                            from settlement_runs r
+                            join payments p on p.occurred_at >= r.period_from and p.occurred_at < r.period_to
+                            left join settlement_lines s on s.run_id = r.id and s.gateway_reference = p.gateway_reference
+                            left join other_days o on o.gateway_reference = p.gateway_reference
+                            where r.id = :run and s.run_id is null and o.gateway_reference is null)
+                        select :run, gateway_reference, order_id, kind, recorded, settled
+                        from compared where kind is not null""")
                 .param("run", runId)
                 .update();
     }

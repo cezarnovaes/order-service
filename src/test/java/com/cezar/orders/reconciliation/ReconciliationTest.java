@@ -16,7 +16,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,10 +30,12 @@ class ReconciliationTest extends IntegrationTest {
     private Instant to;
     private String prefix;
 
-    /** A random day long ago, so payments of other tests are never inside the period. */
+    private static final AtomicInteger NEXT_DAY = new AtomicInteger();
+
+    /** A different day for each test, long ago, so payments of other tests are never inside the period. */
     @BeforeEach
     void pickAPeriod() {
-        from = Instant.parse("2000-01-01T00:00:00Z").plus(Duration.ofDays(ThreadLocalRandom.current().nextInt(8000)));
+        from = Instant.parse("2000-01-01T00:00:00Z").plus(Duration.ofDays(NEXT_DAY.addAndGet(5)));
         to = from.plus(Duration.ofDays(1));
         prefix = UUID.randomUUID() + "-";
     }
@@ -90,11 +92,22 @@ class ReconciliationTest extends IntegrationTest {
         service.reconcile(from, to, file("twice,9.00"));
         assertThat(service.reconcile(from, to, file("twice,10.00")).discrepancies()).isEmpty();
 
-        assertThat(service.reconcile(from, to, file()).discrepancies()) // corrected again: it was never settled
-                .extracting(Discrepancy::kind).containsExactly(Kind.MISSING_IN_SETTLEMENT);
-
         assertThat(service.reconcile(to, to.plus(Duration.ofDays(1)), file("twice,10.00")).discrepancies())
                 .extracting(Discrepancy::kind).containsExactly(Kind.SETTLED_TWICE);
+    }
+
+    /** A line listed by mistake and then corrected must leave no trace. */
+    @Test
+    void a_corrected_file_replaces_the_previous_one_completely() {
+        Instant nextDay = to.plus(Duration.ofDays(1));
+        payment("moved", "10.00", "APPLIED", from);
+        service.reconcile(from, to, file("moved,10.00"));
+        service.reconcile(from, to, file());
+        assertThat(service.reconcile(to, nextDay, file("moved,10.00")).discrepancies()).isEmpty();
+
+        service.reconcile(to, nextDay, file());
+        assertThat(service.reconcile(from, to, file()).discrepancies())
+                .extracting(Discrepancy::kind).containsExactly(Kind.MISSING_IN_SETTLEMENT);
     }
 
     @Test
