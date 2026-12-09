@@ -39,10 +39,10 @@ class ProductController {
         this.service = service;
     }
 
-    record ProductView(long id, String sku, String name, BigDecimal price, int stock, boolean active) {
+    record ProductView(long id, String sku, String name, BigDecimal price, int stock, boolean active, int version) {
 
         static ProductView of(Product p) {
-            return new ProductView(p.getId(), p.getSku(), p.getName(), p.getPrice(), p.getStock(), p.isActive());
+            return new ProductView(p.getId(), p.getSku(), p.getName(), p.getPrice(), p.getStock(), p.isActive(), p.getVersion());
         }
     }
 
@@ -59,7 +59,8 @@ class ProductController {
     record ProductChange(
             @NotBlank @Size(max = 200) String name,
             @NotNull @Positive @Digits(integer = 10, fraction = 2) BigDecimal price,
-            @NotNull Boolean active) {
+            @NotNull Boolean active,
+            @NotNull Integer version) {
     }
 
     record Restock(@Min(1) @Max(1_000_000) int quantity) {
@@ -88,10 +89,11 @@ class ProductController {
     }
 
     @Operation(summary = "Change name, price or availability (admin)",
-            description = "Never touches stock, so it cannot undo a sale happening at the same time.")
+            description = "Never touches stock, so it cannot undo a sale happening at the same time. Send the version you read: "
+                    + "if someone else changed the product since, the answer is 409 instead of overwriting their change.")
     @PutMapping("/{id}")
     ProductView update(@PathVariable long id, @Valid @RequestBody ProductChange body) {
-        return ProductView.of(service.update(id, body.name(), body.price(), body.active()));
+        return ProductView.of(service.update(id, body.version(), body.name(), body.price(), body.active()));
     }
 
     @Operation(summary = "Add units to stock (admin)")
