@@ -31,6 +31,9 @@ public class StockService {
     }
 
     public Reservation reserve(long productId, int quantity) {
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("Quantity must be positive"); // a negative one would add stock
+        }
         return jdbc.sql("""
                         update products set stock = stock - :quantity
                         where id = :id and active and stock >= :quantity

@@ -1,26 +1,33 @@
-// 50 buyers, and 5 people just browsing, on the running demo: docker compose up, then
+// 50 customers buying and paying, and 5 people just browsing, on the running demo. docker compose up, then
 //   docker run --rm -i --network order-service_default -e HOT=true grafana/k6 run - < scripts/load-test.js
-// HOT=true: every buyer wants the same product. HOT=false: they spread over 1,000 products.
+// HOT=true: everybody wants the same product. HOT=false: they spread over 1,000 products.
 import http from 'k6/http';
 import { check, sleep } from 'k6';
+import { hmac } from 'k6/crypto';
 import { Counter, Gauge } from 'k6/metrics';
 
 const API = `${__ENV.API || 'http://app:8080'}/api/v1`;
+const WEBHOOK_SECRET = 'demo-only-webhook-secret-do-not-use-in-production';
 const JSON_TYPE = { 'Content-Type': 'application/json' };
 const STOCK = 1000000;
 
 const placed = new Counter('orders_placed');
+const paid = new Counter('orders_paid');
 const sold = new Gauge('units_sold');
+const reported = new Gauge('units_reported');
+const catchUp = new Gauge('report_catch_up_seconds');
 
 export const options = {
   scenarios: {
     buy: { executor: 'constant-vus', vus: 50, duration: '30s', exec: 'buy' },
     browse: { executor: 'constant-vus', vus: 5, duration: '30s', exec: 'browse' },
   },
+  teardownTimeout: '5m',
   thresholds: {
     checks: ['rate==1'],
-    'http_req_duration{scenario:buy}': ['p(95)<5000'], // k6 reports per scenario only where there is a threshold
-    'http_req_duration{scenario:browse}': ['p(95)<5000'],
+    'http_req_duration{name:order}': ['p(95)<5000'], // k6 reports a name separately only if it has a threshold
+    'http_req_duration{name:payment}': ['p(95)<5000'],
+    'http_req_duration{name:browse}': ['p(95)<5000'],
   },
 };
 
@@ -29,42 +36,76 @@ function login(name) {
   return { ...JSON_TYPE, Authorization: `Bearer ${http.post(`${API}/auth/token`, body, { headers: JSON_TYPE }).json('accessToken')}` };
 }
 
+const day = offset => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+
+function unitsInReport(admin) {
+  const { days } = http.get(`${API}/reports/sales?from=${day(0)}&to=${day(1)}`, { headers: admin }).json();
+  return days.reduce((sum, d) => sum + d.units, 0);
+}
+
 export function setup() {
   const admin = login('admin');
-  const products = [];
-  for (let i = 0; i < (__ENV.HOT === 'true' ? 1 : 1000); i++) {
-    const body = JSON.stringify({ sku: `LOAD-${Date.now()}-${i}`, name: 'Load test', price: 10, stock: STOCK });
-    products.push(http.post(`${API}/products`, body, { headers: admin }).json('id'));
-  }
-  return { products, customer: login('ana') };
+  const products = http.batch(Array.from({ length: __ENV.HOT === 'true' ? 1 : 1000 }, (_, i) => ['POST', `${API}/products`,
+    JSON.stringify({ sku: `LOAD-${Date.now()}-${i}`, name: 'Load test', price: 10, stock: STOCK }), { headers: admin },
+  ])).map(response => response.json('id'));
+  return { products, admin, customer: login('ana'), before: unitsInReport(admin) };
 }
 
 export function buy({ products, customer }) {
   const productId = products[Math.floor(Math.random() * products.length)];
-  const response = http.post(`${API}/orders`, JSON.stringify({ items: [{ productId, quantity: 1 }] }), {
-    headers: { ...customer, 'Idempotency-Key': `${__VU}-${__ITER}-${Date.now()}` },
+  const id = `${__VU}-${__ITER}-${Date.now()}`;
+  const order = http.post(`${API}/orders`, JSON.stringify({ items: [{ productId, quantity: 1 }] }), {
+    headers: { ...customer, 'Idempotency-Key': id }, tags: { name: 'order' },
   });
-  if (check(response, { 'order placed': r => r.status === 201 })) placed.add(1);
+  if (!check(order, { 'order placed': r => r.status === 201 })) return;
+  placed.add(1);
+
+  const now = Math.floor(Date.now() / 1000);
+  const charge = JSON.stringify({
+    eventId: `evt-${id}`, gatewayReference: `ch-${id}`, orderId: order.json('id'), amount: 10, occurredAt: new Date().toISOString(),
+  });
+  const payment = http.post(`${API}/webhooks/payments`, charge, {
+    headers: { ...JSON_TYPE, 'X-Signature': `t=${now},v1=${hmac('sha256', WEBHOOK_SECRET, `${now}.${charge}`, 'hex')}` },
+    tags: { name: 'payment' },
+  });
+  if (check(payment, { 'payment applied': r => r.status === 200 && r.json('result') === 'APPLIED' })) paid.add(1);
 }
 
 export function browse() {
-  check(http.get(`${API}/products?q=lamp`), { 'catalog answered': r => r.status === 200 });
+  check(http.get(`${API}/products?q=lamp`, { tags: { name: 'browse' } }), { 'catalog answered': r => r.status === 200 });
   sleep(0.5);
 }
 
-export function teardown({ products }) {
+/** Every event has to travel through the outbox and Kafka into the report. How long after the last sale is that done? */
+export function teardown({ products, admin, before }) {
   sold.add(products.reduce((sum, id) => sum + STOCK - http.get(`${API}/products/${id}`).json('stock'), 0));
+  const start = Date.now();
+  let units = unitsInReport(admin);
+  let quiet = 0;
+  let caughtUp = start;
+  while (quiet < 10) { // done when nothing has changed for ten seconds
+    sleep(1);
+    const next = unitsInReport(admin);
+    quiet = next === units ? quiet + 1 : 0;
+    if (next !== units) caughtUp = Date.now();
+    units = next;
+  }
+  reported.add(units - before);
+  catchUp.add((caughtUp - start) / 1000);
 }
 
 export function handleSummary({ metrics }) {
-  const p95 = name => `${Math.round(metrics[`http_req_duration{scenario:${name}}`].values['p(95)'])} ms`;
-  const orders = metrics.orders_placed.values.count;
-  const units = metrics.units_sold.values.value;
+  const value = (name, key = 'value') => metrics[name].values[key];
+  const p95 = name => `${Math.round(value(`http_req_duration{name:${name}}`, 'p(95)'))} ms`;
+  const orders = value('orders_placed', 'count');
+  const payments = value('orders_paid', 'count');
+  const agree = orders === value('units_sold') && payments === value('units_reported');
   return {
-    stdout: `Orders placed ${orders}, units sold ${units}: ${orders === units ? 'they match' : 'THEY DO NOT MATCH'}
-Orders per second ${Math.round(orders / 30)}, p95 ${p95('buy')}
-Browsing meanwhile, p95 ${p95('browse')}
-Failed checks ${metrics.checks.values.fails}
+    stdout: `${agree ? 'Everything adds up' : 'IT DOES NOT ADD UP'}: ${orders} orders, ${value('units_sold')} units out of stock, ${payments} payments, ${value('units_reported')} units in the report
+Per second: ${Math.round(orders / 30)} orders, each with its payment
+p95: order ${p95('order')}, payment ${p95('payment')}, browsing ${p95('browse')}
+The report caught up ${value('report_catch_up_seconds').toFixed(1)} s after the last sale
+Failed checks: ${value('checks', 'fails')}
 `,
   };
 }

@@ -2,6 +2,8 @@ package com.cezar.orders.outbox;
 
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -29,7 +31,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>An advisory lock elects one active relay, so more instances mean failover, not reordering.</li>
  *   <li>A batch holds at most one event per aggregate (its oldest). Every event in it can therefore be
  *       sent in parallel and fail on its own, and a later event still never overtakes an earlier one.</li>
- *   <li>A failed event steps aside for a while, so events that keep failing cannot fill every batch.</li>
+ *   <li>A failed event steps aside for a while, so events that keep failing cannot fill every batch. It is never
+ *       given up: that would lose a sale, so it keeps the alarm on until somebody looks.</li>
  *   <li>Crashing between the Kafka ack and the commit resends the event; consumers drop duplicates.</li>
  * </ul>
  */
@@ -40,7 +43,7 @@ public class OutboxRelay {
     private static final int BATCH_SIZE = 100;
     private static final long LOCK_ID = 7_301_001;
     /** Above the producer's delivery.timeout.ms, so the producer always settles first. */
-    private static final long SEND_TIMEOUT_SECONDS = 10;
+    private static final Duration SEND_TIMEOUT = Duration.ofSeconds(10);
 
     private record Pending(long id, UUID aggregateId, String payload) {
     }
@@ -86,14 +89,16 @@ public class OutboxRelay {
         List<Pending> batch = oldestEvents().stream().filter(event -> aggregates.add(event.aggregateId())).toList();
         List<Long> published = new ArrayList<>();
         List<Long> failed = new ArrayList<>();
-        send(batch).forEach((id, future) -> (arrived(id, future) ? published : failed).add(id));
+        Instant deadline = Instant.now().plus(SEND_TIMEOUT);
+        send(batch).forEach((id, future) -> (arrived(id, future, deadline) ? published : failed).add(id));
         if (!published.isEmpty()) {
             jdbc.sql("update outbox set published_at = now() where id in (:ids)").param("ids", published).update();
         }
         if (!failed.isEmpty()) {
+            // clock_timestamp(), because now() is when this transaction started, and a timeout takes longer than the pause
             jdbc.sql("""
                             update outbox set attempts = attempts + 1,
-                                next_attempt_at = now() + power(2, least(attempts, 5)) * interval '1 second'
+                                next_attempt_at = clock_timestamp() + power(2, least(attempts, 5)) * interval '1 second'
                             where id in (:ids)""")
                     .param("ids", failed)
                     .update();
@@ -132,9 +137,9 @@ public class OutboxRelay {
         return inFlight;
     }
 
-    private static boolean arrived(Long id, CompletableFuture<?> future) {
+    private static boolean arrived(Long id, CompletableFuture<?> future, Instant deadline) {
         try {
-            future.get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            future.get(Math.max(0, Duration.between(Instant.now(), deadline).toMillis()), TimeUnit.MILLISECONDS);
             return true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

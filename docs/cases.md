@@ -31,15 +31,15 @@ Two related traps:
   before someone else's sale. The column is mapped `updatable = false`.
 
 **The cost:** buyers of one product queue for its row until the transaction ahead commits. Over HTTP, with everything on
-one PC, 50 clients get through:
+one PC, 50 customers who order and pay get through:
 
-| | Orders per second | p95 |
-|---|---|---|
-| Buying 1,000 different products | 1,450 | 68 ms |
-| All buying the same product | 300 | 285 ms |
+| | Orders per second | p95 of an order | p95 of people just browsing |
+|---|---|---|---|
+| Buying 1,000 different products | 701 | 79 ms | 98 ms |
+| All buying the same product | 235 | 338 ms | 179 ms |
 
-The buyers in the queue also hold database connections, so people who are only browsing wait longer too (p95 154 ms
-instead of 82 ms). That is the right trade for almost any shop; a ticket sale for a stadium would need the stock split over several rows.
+The buyers in the queue also hold database connections, so people who are only browsing wait longer too. That is the right
+trade for almost any shop; a ticket sale for a stadium would need the stock split over several rows.
 
 ## 2. The customer clicks twice
 
@@ -94,9 +94,18 @@ All the tests were green, and then the load test left the report minutes behind.
    outbox is nearly always empty, so PostgreSQL planned for zero rows, and with 10,000 waiting it compared every event with
    every other one. The query now has no subquery per row. Delay between an order and its event in Kafka, at worst: **60 s
    before, 1.1 s after**.
-2. **The consumer handled 200 events per second**, fewer than the orders coming in. Thread dumps showed it always in the
-   same place: confirming each message to Kafka and waiting for the answer. It now confirms once per poll. A crash
-   redelivers more events, which is harmless because duplicates are dropped anyway.
+2. **The consumer could not keep up.** I had configured it to confirm every message, thinking that safer. Thread dumps showed
+   it always in the same place: confirming one message to Kafka and waiting for the answer, on one thread. It now confirms
+   once per poll, which is Spring Kafka's default, on one thread per partition. A crash redelivers more events, which is
+   harmless because duplicates are dropped anyway.
+
+| 30 seconds of orders, each one paid | Orders | Report complete after the last one |
+|---|---|---|
+| Confirming every message, one thread | 19,466 | 257 s |
+| **Now** | 21,015 | **6 s** |
+
+At the end, the units missing from the stock, the payments applied and the units in the report are the same number.
+[Run it yourself](benchmarks.md#load-on-the-real-api).
 
 ## 5. The slow report
 

@@ -1,6 +1,7 @@
 package com.cezar.orders.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -24,6 +25,8 @@ import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.web.servlet.RequestBuilder;
 import tools.jackson.databind.json.JsonMapper;
 
 class SecurityTest extends IntegrationTest {
@@ -108,8 +111,43 @@ class SecurityTest extends IntegrationTest {
         mvc.perform(post("/api/v1/auth/token").contentType(APPLICATION_JSON).content(credentials("a@example.com", "x".repeat(70_000))))
                 .andExpect(status().isContentTooLarge())
                 .andExpect(jsonPath("$.code").value("PAYLOAD_TOO_LARGE"));
-        mvc.perform(post("/api/v1/auth/token").header("Transfer-Encoding", "chunked").contentType(APPLICATION_JSON))
-                .andExpect(status().isLengthRequired());
+    }
+
+    /** A chunked body has no Content-Length, so only reading it tells how long it is. */
+    @Test
+    void the_limit_also_holds_for_a_body_of_unknown_length() throws Exception {
+        assertThat(sendChunked(credentials("a@example.com", "x".repeat(70_000)))).isEqualTo(413);
+        assertThat(sendChunked(credentials("a@example.com", "wrong"))).isEqualTo(401);
+    }
+
+    private int sendChunked(String body) throws Exception {
+        RequestBuilder chunked = context -> new MockHttpServletRequest(context, "POST", "/api/v1/auth/token") {
+            {
+                setContentType("application/json");
+                setContent(body.getBytes());
+            }
+
+            @Override
+            public long getContentLengthLong() {
+                return -1;
+            }
+        };
+        return mvc.perform(chunked).andReturn().getResponse().getStatus();
+    }
+
+    @Test
+    void the_demo_page_does_not_exist_outside_the_demo_profile() throws Exception {
+        mvc.perform(get("/index.html")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/assets/lab.js")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void a_first_administrator_that_cannot_work_stops_the_application() {
+        assertThatThrownBy(() -> new FirstAdmin("new@example.com", "short", jdbc, passwords).run(null))
+                .isInstanceOf(IllegalStateException.class);
+        String customer = emailOf(newCustomer());
+        assertThatThrownBy(() -> new FirstAdmin(customer, "long enough password", jdbc, passwords).run(null))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test

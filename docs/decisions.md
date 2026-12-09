@@ -5,7 +5,8 @@ What was chosen, over what, and when that would stop being right.
 ### One application, not microservices
 Orders, stock and payments change together, and one database transaction keeps them consistent for free. Split apart they
 would need sagas and compensation to get back the same guarantee. The packages do not depend on each other in circles, and
-reporting already learns about orders only through events, so it is the first that could leave.
+reporting already learns about orders only through events. It is the first that could leave, though not for free: it still
+reads product names from the catalog's table, as reconciliation reads payments. Java imports are checked by a test; SQL is not.
 **Reconsider when** separate teams need to release separately.
 
 ### Packages by business area, not by layer

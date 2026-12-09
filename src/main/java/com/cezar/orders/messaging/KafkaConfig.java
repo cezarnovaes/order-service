@@ -1,5 +1,6 @@
 package com.cezar.orders.messaging;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -31,10 +32,14 @@ class KafkaConfig {
      * an outage on our side (database down) and retried without limit: giving up would lose sales.
      */
     @Bean
-    DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> kafka) {
+    DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> kafka, MeterRegistry metrics) {
         var backOff = new ExponentialBackOff(500, 2);
         backOff.setMaxInterval(10_000);
-        var handler = new DefaultErrorHandler(new DeadLetterPublishingRecoverer(kafka), backOff);
+        var deadLetters = new DeadLetterPublishingRecoverer(kafka);
+        var handler = new DefaultErrorHandler((message, error) -> {
+            metrics.counter("events.dead").increment(); // alert on this: the report is missing a sale
+            deadLetters.accept(message, error);
+        }, backOff);
         handler.addNotRetryableExceptions(MalformedEventException.class, DataIntegrityViolationException.class);
         return handler;
     }

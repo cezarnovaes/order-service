@@ -73,6 +73,19 @@ class PlaceOrderTest extends IntegrationTest {
     }
 
     @Test
+    void a_customer_cannot_hold_the_stock_without_ever_paying() {
+        long product = newProduct("1.00", 1000);
+        long customer = newCustomer();
+        for (int i = 0; i < 100; i++) { // the limit set for the tests
+            placeOrder.place(customer, "k" + i, List.of(new Line(product, 1)));
+        }
+        assertThatThrownBy(() -> placeOrder.place(customer, "one more", List.of(new Line(product, 1))))
+                .isInstanceOfSatisfying(DomainException.class, e -> assertThat(e.code()).isEqualTo("TOO_MANY_UNPAID_ORDERS"));
+        assertThat(placeOrder.place(customer, "k0", List.of(new Line(product, 1))).replayed()).isTrue(); // a retry still works
+        assertThat(stockOf(product)).isEqualTo(900);
+    }
+
+    @Test
     void one_key_cannot_stand_for_two_different_carts() {
         long product = newProduct("50.00", 100);
         long customer = newCustomer();

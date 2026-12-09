@@ -41,7 +41,7 @@ class ReconciliationController {
     @PostMapping(consumes = "text/csv")
     ReconciliationService.Run reconcile(@RequestParam Instant from, @RequestParam Instant to, HttpServletRequest request)
             throws IOException {
-        if (!from.isBefore(to)) {
+        if (!from.isBefore(to) || from.isBefore(Instant.EPOCH) || to.isAfter(Instant.parse("2100-01-01T00:00:00Z"))) {
             throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_PERIOD", "'from' must be before 'to'");
         }
         byte[] content = request.getInputStream().readNBytes(MAX_BYTES + 1);

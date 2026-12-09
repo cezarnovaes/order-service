@@ -27,14 +27,24 @@ class FirstAdmin implements ApplicationRunner {
         this.passwords = passwords;
     }
 
-    /** Does nothing if the account exists, so a password changed later is not undone by a restart. */
+    /** Does nothing if the administrator exists already. Anything else wrong stops the application, not just this. */
     @Override
     public void run(ApplicationArguments args) {
+        if (password.length() < 12) {
+            throw new IllegalStateException("ADMIN_PASSWORD needs at least 12 characters");
+        }
         jdbc.sql("""
                         insert into accounts (email, password_hash, role) values (:email, :hash, 'ADMIN')
                         on conflict do nothing""")
                 .param("email", email.toLowerCase(Locale.ROOT))
                 .param("hash", passwords.encode(password))
                 .update();
+        String role = jdbc.sql("select role from accounts where email = :email")
+                .param("email", email.toLowerCase(Locale.ROOT))
+                .query(String.class)
+                .single();
+        if (!role.equals("ADMIN")) {
+            throw new IllegalStateException("ADMIN_EMAIL belongs to a customer; choose another one");
+        }
     }
 }

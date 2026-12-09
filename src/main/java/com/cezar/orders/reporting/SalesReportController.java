@@ -40,7 +40,7 @@ class SalesReportController {
     @GetMapping("/sales")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ) // both queries see the same moment
     Report sales(@RequestParam LocalDate from, @RequestParam LocalDate to) {
-        if (from.isAfter(to) || from.plusYears(1).isBefore(to)) {
+        if (from.getYear() < 2000 || to.getYear() > 2100 || from.isAfter(to) || from.plusYears(1).isBefore(to)) {
             throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_PERIOD", "'from' must not be after 'to', one year at most");
         }
         List<DaySales> days = jdbc.sql("""

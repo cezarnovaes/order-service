@@ -15,8 +15,12 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -96,6 +100,30 @@ class ReconciliationTest extends IntegrationTest {
                 .extracting(Discrepancy::kind).containsExactly(Kind.SETTLED_TWICE);
     }
 
+    @Test
+    void long_lists_of_problems_come_in_pages() throws Exception {
+        String[] rows = IntStream.range(0, 501).mapToObj(n -> "unknown" + n + ",1.00").toArray(String[]::new);
+        var run = service.reconcile(from, to, file(rows));
+        assertThat(run.discrepancyCount()).isEqualTo(501);
+        assertThat(run.discrepancies()).hasSize(500);
+        mvc.perform(get("/api/v1/reconciliations/{id}", run.id()).with(admin())
+                        .param("after", Long.toString(run.discrepancies().getLast().id())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.discrepancies.length()").value(1));
+    }
+
+    @Test
+    void two_uploads_for_one_day_take_turns() throws Exception {
+        List<Callable<ReconciliationService.Run>> uploads = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            byte[] file = file("a" + i + ",1.00", "b" + i + ",1.00");
+            uploads.add(() -> service.reconcile(from, to, file));
+        }
+        var attempts = race(uploads);
+        assertThat(attempts).allMatch(Attempt::succeeded);
+        assertThat(service.get(attempts.getFirst().value().id(), 0).discrepancies()).hasSize(2); // the last one, whole
+    }
+
     /** A line listed by mistake and then corrected must leave no trace. */
     @Test
     void a_corrected_file_replaces_the_previous_one_completely() {
@@ -154,6 +182,8 @@ class ReconciliationTest extends IntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.discrepancies[0].kind").value("MISSING_PAYMENT"));
         mvc.perform(post("/api/v1/reconciliations").param("from", to.toString()).param("to", from.toString())
+                .contentType("text/csv").content(file()).with(admin())).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/v1/reconciliations").param("from", "-200000-01-01T00:00:00Z").param("to", to.toString())
                 .contentType("text/csv").content(file()).with(admin())).andExpect(status().isBadRequest());
         mvc.perform(get("/api/v1/reconciliations/{id}", Long.MAX_VALUE).with(admin())).andExpect(status().isNotFound());
     }

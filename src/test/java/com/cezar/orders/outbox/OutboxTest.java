@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -154,6 +155,40 @@ class OutboxTest extends IntegrationTest {
         skipTheWait();
         relayRefusing(p -> false).drain();
         assertThat(sent).hasSize(1);
+    }
+
+    @Test
+    void the_pause_starts_when_the_attempt_ends() {
+        append(UUID.randomUUID(), "slow");
+        relayRefusing(p -> {
+            pause(1500); // longer than the first pause
+            return true;
+        }).drain();
+
+        assertThat(count("outbox where published_at is null and next_attempt_at > clock_timestamp() and attempts = :p", 1)).isEqualTo(1);
+    }
+
+    @Test
+    void without_a_broker_only_one_event_pays_for_the_timeout() {
+        for (int i = 0; i < 10; i++) {
+            append(UUID.randomUUID(), "e" + i);
+        }
+        var calls = new AtomicInteger();
+        relayRefusing(p -> {
+            calls.incrementAndGet();
+            throw new KafkaException("Send failed", new org.apache.kafka.common.errors.TimeoutException("no broker"));
+        }).drain();
+
+        assertThat(calls).hasValue(1);
+        assertThat(pending()).isEqualTo(10);
+    }
+
+    private static void pause(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private void skipTheWait() {

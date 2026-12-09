@@ -4,3 +4,5 @@ app:
     secret: ${JWT_SECRET:demo-only-jwt-secret-do-not-use-in-production}
   payment:
     webhook-secret: ${PAYMENT_WEBHOOK_SECRET:demo-only-webhook-secret-do-not-use-in-production}
+  order:
+    max-unpaid: 0 # the demo page and the load test buy a lot and pay little

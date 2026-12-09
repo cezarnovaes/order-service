@@ -31,6 +31,7 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @SpringBootTest(properties = {
         "app.scheduling.enabled=false",
+        "app.order.max-unpaid=100",
         "app.jwt.secret=test-jwt-secret-with-at-least-32-characters",
         "app.payment.webhook-secret=test-webhook-secret-at-least-32-characters",
         "spring.jpa.properties.hibernate.generate_statistics=true",

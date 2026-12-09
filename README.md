@@ -40,7 +40,7 @@ Is a port taken? `APP_PORT=8090 DB_PORT=5440 docker compose up`. To start over w
 | [The customer clicks twice](docs/cases.md#2-the-customer-clicks-twice) | `Idempotency-Key`, enforced by a primary key | 32 simultaneous copies of a request create one order |
 | [Money for a dead order](docs/cases.md#3-money-for-a-dead-order) | Row lock, plus a review list for what cannot be applied | Tests that force each one to arrive first |
 | [Kafka is down](docs/cases.md#4-kafka-is-down) | Transactional outbox | CI starts without Kafka, then stops it, and keeps selling |
-| [The slow report](docs/cases.md#5-the-slow-report) | A projection fed by events | 1 million orders: **703 ms to 22 ms** ([less on real sales](docs/cases.md#5-the-slow-report)) |
+| [The slow report](docs/cases.md#5-the-slow-report) | A projection fed by events | Real sales: **217 ms to 129 ms**; 1 million generated orders: **703 ms to 22 ms** ([why](docs/cases.md#5-the-slow-report)) |
 | [Does the money match?](docs/cases.md#6-does-the-money-match) | One statement instead of queries per line | 50,000 lines: **52 s to 1.2 s** |
 
 [How the numbers were measured, and how to repeat it](docs/benchmarks.md). My favourite part is
@@ -85,14 +85,16 @@ the stock and the money still add up.
 To run it without the sample data, set `JWT_SECRET` and `PAYMENT_WEBHOOK_SECRET`, plus `ADMIN_EMAIL` and `ADMIN_PASSWORD`
 for the first administrator, and leave out the `demo` profile.
 
-Every push to `main` [runs the tests, starts the whole stack, without Kafka, buys something, does it again with Kafka stopped](.github/workflows/ci.yml),
+Every push to `main` [runs the tests, starts the stack without Kafka, buys something, does it again with Kafka stopped](.github/workflows/ci.yml),
 and only then publishes the image it tested. [`infra/`](infra) describes an AWS environment in Terraform, deployed by a
-[manual workflow](.github/workflows/deploy.yml) that stores no AWS keys. It is validated in CI but not kept running, to avoid the cost.
+[manual workflow](.github/workflows/deploy.yml) that stores no AWS keys. It is
+validated in CI but has never been applied, because it costs money.
 
 ## What it does not do
 
 - Refunds: charges to refund are found and listed, but returning the money is the gateway's job.
 - Confirming e-mail addresses and limiting requests: sign-up is deliberately basic, and an API gateway would do the rest.
+  One customer can hold stock with at most ten unpaid orders, but many invented customers could hold more.
 - Several warehouses: stock is one number per product, and a very hot product is limited to one sale at a time.
 
 ## License

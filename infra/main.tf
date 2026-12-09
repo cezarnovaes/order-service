@@ -1,5 +1,5 @@
 # A small, cheap environment: one EC2 instance (application + Kafka), RDS for PostgreSQL, CloudFront for HTTPS.
-# No NAT gateway, load balancer or MSK: each would cost more than everything here together.
+# No NAT gateway, load balancer or MSK: they would multiply the price.
 
 terraform {
   required_version = ">= 1.11" # write-only arguments keep the passwords out of the state file
