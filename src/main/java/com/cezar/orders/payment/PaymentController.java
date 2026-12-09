@@ -1,18 +1,30 @@
 package com.cezar.orders.payment;
 
+import com.cezar.orders.security.Caller;
 import com.cezar.orders.shared.DomainException;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import jakarta.validation.Validator;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import java.io.IOException;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -28,16 +40,24 @@ class PaymentController {
     record Acknowledgement(PaymentService.Result result) {
     }
 
+    record Resolution(@NotBlank @Size(max = 500) String resolution) {
+    }
+
     private final PaymentService payments;
+    private final PaymentReview review;
     private final WebhookSignature signature;
     private final JsonMapper json;
     private final Validator validator;
+    private final MeterRegistry metrics;
 
-    PaymentController(PaymentService payments, WebhookSignature signature, JsonMapper json, Validator validator) {
+    PaymentController(PaymentService payments, PaymentReview review, WebhookSignature signature,
+                      JsonMapper json, Validator validator, MeterRegistry metrics) {
         this.payments = payments;
+        this.review = review;
         this.signature = signature;
         this.json = json;
         this.validator = validator;
+        this.metrics = metrics;
     }
 
     @Operation(summary = "Payment gateway webhook",
@@ -53,14 +73,24 @@ class PaymentController {
         if (!signature.isValid(header, body)) {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "BAD_SIGNATURE", "The webhook signature is not valid");
         }
-        return new Acknowledgement(payments.record(parse(body)));
+        PaymentService.Result result = payments.record(parse(body));
+        metrics.counter("payments.received", "result", result.name()).increment();
+        return new Acknowledgement(result);
     }
 
     @Operation(summary = "Payments that could not be applied (admin)",
             description = "Late, duplicate, mismatched or orphan charges: someone has to refund or fix each one.")
     @GetMapping("/payments/review")
-    List<PaymentService.ReviewItem> review() {
-        return payments.pendingReview();
+    List<PaymentReview.Item> review(@RequestParam(defaultValue = "" + Long.MAX_VALUE) long before,
+                                    @RequestParam(defaultValue = "50") @Min(1) @Max(100) int limit) {
+        return review.open(before, limit);
+    }
+
+    @Operation(summary = "Take a payment off the review list, saying what was done about it (admin)")
+    @PostMapping("/payments/{id}/resolve")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void resolve(@PathVariable long id, @Valid @RequestBody Resolution body, Authentication authentication) {
+        review.resolve(id, Caller.of(authentication).accountId(), body.resolution());
     }
 
     private PaymentEvent parse(byte[] body) {

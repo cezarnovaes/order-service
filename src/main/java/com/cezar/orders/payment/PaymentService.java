@@ -2,11 +2,7 @@ package com.cezar.orders.payment;
 
 import com.cezar.orders.order.OrderLifecycle;
 import com.cezar.orders.order.OrderLifecycle.PaymentOutcome;
-import java.math.BigDecimal;
 import java.sql.Timestamp;
-import java.time.Instant;
-import java.util.List;
-import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -24,9 +20,6 @@ public class PaymentService {
     private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
 
     public enum Result { APPLIED, REVIEW, DUPLICATE }
-
-    record ReviewItem(String gatewayReference, UUID orderId, BigDecimal amount, String reason, Instant occurredAt) {
-    }
 
     private final JdbcClient jdbc;
     private final OrderLifecycle orders;
@@ -75,14 +68,5 @@ public class PaymentService {
                 .param("reference", event.gatewayReference())
                 .query(Boolean.class)
                 .single();
-    }
-
-    List<ReviewItem> pendingReview() {
-        return jdbc.sql("""
-                        select gateway_reference, order_id, amount, review_reason, occurred_at
-                        from payments where status = 'REVIEW' order by id desc limit 100""")
-                .query((rs, n) -> new ReviewItem(rs.getString("gateway_reference"), rs.getObject("order_id", UUID.class),
-                        rs.getBigDecimal("amount"), rs.getString("review_reason"), rs.getTimestamp("occurred_at").toInstant()))
-                .list();
     }
 }

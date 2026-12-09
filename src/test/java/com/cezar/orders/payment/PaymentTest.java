@@ -1,7 +1,9 @@
 package com.cezar.orders.payment;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -22,9 +24,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class PaymentTest extends IntegrationTest {
 
@@ -38,6 +43,8 @@ class PaymentTest extends IntegrationTest {
     PaymentService payments;
     @Autowired
     WebhookSignature signature;
+    @Autowired
+    TransactionTemplate transaction;
 
     private Order newOrder() {
         return placeOrder.place(newCustomer(), UUID.randomUUID().toString(),
@@ -114,13 +121,40 @@ class PaymentTest extends IntegrationTest {
     }
 
     @Test
-    void money_for_an_unknown_order_is_recorded_and_shown_to_the_admin() throws Exception {
+    void money_for_an_unknown_order_waits_in_the_review_list_until_resolved() throws Exception {
         PaymentEvent orphan = charge(UUID.randomUUID(), "55.00");
         assertThat(payments.record(orphan)).isEqualTo(Result.REVIEW);
 
         mvc.perform(get("/api/v1/payments/review").with(admin()))
                 .andExpect(status().isOk())
-                .andExpect(content().string(Matchers.containsString(orphan.gatewayReference())));
+                .andExpect(jsonPath("$[0].gatewayReference").value(orphan.gatewayReference()));
+
+        long id = jdbc.sql("select id from payments where event_id = :id").param("id", orphan.eventId()).query(Long.class).single();
+        long admin = newAccount("ADMIN", "unused");
+        var resolve = post("/api/v1/payments/{id}/resolve", id).contentType(APPLICATION_JSON).content("{\"resolution\":\"refunded\"}")
+                .with(jwt().jwt(j -> j.subject(Long.toString(admin))).authorities(new SimpleGrantedAuthority("ROLE_ADMIN")));
+        mvc.perform(resolve).andExpect(status().isNoContent());
+        mvc.perform(resolve).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/payments/review").with(admin()))
+                .andExpect(content().string(Matchers.not(Matchers.containsString(orphan.gatewayReference()))));
+    }
+
+    @Test
+    void one_charge_cannot_pay_two_orders() {
+        Order first = newOrder();
+        Order second = newOrder();
+        PaymentEvent event = charge(first.getId(), "100.00");
+        var reused = new PaymentEvent("evt_" + UUID.randomUUID(), event.gatewayReference(), second.getId(), event.amount(), Instant.now());
+
+        var racing = transaction.execute(status -> {
+            payments.record(event);
+            var other = CompletableFuture.supplyAsync(() -> payments.record(reused));
+            assertThat(other).failsWithin(Duration.ofMillis(500)); // blocked on the unique key until we commit
+            return other;
+        });
+
+        assertThatThrownBy(racing::join).hasRootCauseInstanceOf(IllegalStateException.class);
+        assertThat(lifecycle.get(second.getId(), ADMIN).getStatus()).hasToString("PENDING_PAYMENT");
     }
 
     private static String json(UUID orderId) {
