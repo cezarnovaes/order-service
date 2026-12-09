@@ -1,5 +1,5 @@
 # GitHub proves who it is with a short-lived token; AWS trusts it only for this repository's
-# "production" environment, and only to run a command on this one instance.
+# "demo" environment, and only to run a command on this one instance.
 
 resource "aws_iam_openid_connect_provider" "github" {
   url            = "https://token.actions.githubusercontent.com"
@@ -17,7 +17,7 @@ resource "aws_iam_role" "deploy" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_repository}:environment:production"
+          "token.actions.githubusercontent.com:sub" = "repo:${var.github_repository}:environment:demo"
         }
       }
     }]

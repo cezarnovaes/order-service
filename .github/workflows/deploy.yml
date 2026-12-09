@@ -20,7 +20,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: production
+    environment: demo
     steps:
       - uses: aws-actions/configure-aws-credentials@v6
         with:

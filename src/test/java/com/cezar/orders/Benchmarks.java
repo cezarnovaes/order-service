@@ -204,55 +204,6 @@ class Benchmarks {
         }
     }
 
-    // ---- 4. Reconciling a settlement file ------------------------------------------------------
-
-    @Test
-    void reconciliation() {
-        int size = 50_000;
-        jdbc.update("""
-                insert into payments (event_id, gateway_reference, order_id, amount, status, occurred_at)
-                select 'e' || n, 'ch_' || n, gen_random_uuid(), 10, 'APPLIED', now() from generate_series(1, ?) n""", size);
-        jdbc.execute("vacuum analyze payments");
-        List<Object[]> file = new ArrayList<>();
-        for (int n = 100; n < size + 100; n++) { // 99 unsettled, 99 unknown
-            file.add(new Object[] {"ch_" + n, n % 1000 == 0 ? new BigDecimal("11.00") : new BigDecimal("10.00")});
-        }
-
-        time("one lookup per line (" + size + " lines)", () -> jdbc.execute((java.sql.Connection c) -> {
-            // one connection and one prepared statement: the best case for this approach
-            var one = new JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(c, true));
-            java.util.Set<String> settled = new java.util.HashSet<>();
-            int problems = 0;
-            for (Object[] line : file) {
-                settled.add((String) line[0]);
-                List<BigDecimal> found = one.queryForList("select amount from payments where gateway_reference = ?", BigDecimal.class, line[0]);
-                if (found.isEmpty() || found.getFirst().compareTo((BigDecimal) line[1]) != 0) {
-                    problems++;
-                }
-            }
-            for (String reference : one.queryForList("select gateway_reference from payments", String.class)) {
-                if (!settled.contains(reference)) {
-                    problems++;
-                }
-            }
-            return problems;
-        }));
-        time("load + one statement (" + size + " lines)", () -> {
-            jdbc.execute("create table if not exists bench_problems (reference text, recorded numeric, settled numeric)");
-            jdbc.execute("truncate bench_problems");
-            jdbc.execute("create table if not exists bench_lines (gateway_reference text primary key, amount numeric(14, 2) not null)");
-            jdbc.execute("truncate bench_lines");
-            jdbc.batchUpdate("insert into bench_lines values (?, ?)", file);
-            return jdbc.update("""
-                    insert into bench_problems
-                    select s.gateway_reference, p.amount, s.amount from bench_lines s left join payments p using (gateway_reference)
-                    where p.id is null or p.amount <> s.amount
-                    union all
-                    select gateway_reference, amount, null from payments p
-                    where not exists (select 1 from bench_lines s where s.gateway_reference = p.gateway_reference)""");
-        });
-    }
-
     // --------------------------------------------------------------------------------------------
 
     private void report(String label, String sql) {

@@ -41,7 +41,8 @@ Alguma porta ocupada? `APP_PORT=8090 DB_PORT=5440 docker compose up`. Para recom
 | [O cliente clica duas vezes](docs/cases.md#2-the-customer-clicks-twice) | `Idempotency-Key`, garantida por chave primária | 32 cópias simultâneas geram um pedido |
 | [Dinheiro de um pedido morto](docs/cases.md#3-money-for-a-dead-order) | Trava na linha e uma lista de revisão | Testes que forçam cada um a chegar primeiro |
 | [O Kafka caiu](docs/cases.md#4-kafka-is-down) | Outbox transacional | A CI sobe sem Kafka, depois o desliga, e continua vendendo |
-| [O relatório lento](docs/cases.md#5-the-slow-report) | Projeção alimentada por eventos | 1 milhão de pedidos: **703 ms para 22 ms** |
-| [O dinheiro bate?](docs/cases.md#6-does-the-money-match) | Um único comando em vez de uma consulta por linha | 50 mil linhas: **22,7 s para 0,2 s** |
+| [O relatório lento](docs/cases.md#5-the-slow-report) | Projeção alimentada por eventos | 1 milhão de pedidos: **703 ms para 22 ms** ([menos com vendas reais](docs/cases.md#5-the-slow-report)) |
+| [O dinheiro bate?](docs/cases.md#6-does-the-money-match) | Um único comando em vez de consultas por linha | 50 mil linhas: **52 s para 1,2 s** |
 
-A documentação detalhada está em inglês: [casos](docs/cases.md), [medições](docs/benchmarks.md) e [decisões](docs/decisions.md).
+O que [o teste de carga encontrou](docs/cases.md#what-the-load-test-found) quando todos os testes já estavam verdes é a
+parte mais interessante. A documentação detalhada está em inglês: [casos](docs/cases.md), [medições](docs/benchmarks.md) e [decisões](docs/decisions.md).
