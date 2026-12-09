@@ -24,3 +24,9 @@ variable "secrets_version" {
   type        = number
   default     = 1
 }
+
+variable "create_github_oidc_provider" {
+  description = "false if the AWS account already trusts GitHub Actions"
+  type        = bool
+  default     = true
+}

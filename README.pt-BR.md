@@ -41,7 +41,7 @@ Alguma porta ocupada? `APP_PORT=8090 DB_PORT=5440 docker compose up`. Para recom
 | [O cliente clica duas vezes](docs/cases.md#2-the-customer-clicks-twice) | `Idempotency-Key`, garantida por chave primária | 32 cópias simultâneas geram um pedido |
 | [Dinheiro de um pedido morto](docs/cases.md#3-money-for-a-dead-order) | Trava na linha e uma lista de revisão | Testes que forçam cada um a chegar primeiro |
 | [O Kafka caiu](docs/cases.md#4-kafka-is-down) | Outbox transacional | A CI sobe sem Kafka, depois o desliga, e continua vendendo |
-| [O relatório lento](docs/cases.md#5-the-slow-report) | Projeção alimentada por eventos | 1 milhão de pedidos: **703 ms para 22 ms** ([menos com vendas reais](docs/cases.md#5-the-slow-report)) |
+| [O relatório lento](docs/cases.md#5-the-slow-report) | Projeção alimentada por eventos | Vendas reais: **217 ms para 129 ms**; 1 milhão de pedidos gerados: **703 ms para 22 ms** ([por quê](docs/cases.md#5-the-slow-report)) |
 | [O dinheiro bate?](docs/cases.md#6-does-the-money-match) | Um único comando em vez de consultas por linha | 50 mil linhas: **52 s para 1,2 s** |
 
 O que [o teste de carga encontrou](docs/cases.md#what-the-load-test-found) quando todos os testes já estavam verdes é a
