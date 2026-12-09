@@ -1,0 +1,47 @@
+# Order Service
+
+[![CI](https://github.com/cezarnovaes/order-service/actions/workflows/ci.yml/badge.svg)](https://github.com/cezarnovaes/order-service/actions/workflows/ci.yml)
+
+*[Read in English](README.md)*
+
+O backend de uma loja virtual, construído em torno do que dá errado numa: duas pessoas comprando a última unidade,
+um pedido enviado duas vezes, o pagamento de um pedido que acabou de ser cancelado, o Kafka fora do ar, um relatório
+que demora demais.
+
+**Java 25 · Spring Boot 4 · PostgreSQL 18 · Kafka · Testcontainers · GitHub Actions · Terraform (AWS)**
+
+![A página de demonstração: 60 compradores simultâneos, 10 unidades, exatamente 10 vendas](docs/images/lab.png)
+
+## Como rodar
+
+Você só precisa do Docker.
+
+```bash
+git clone https://github.com/cezarnovaes/order-service.git
+cd order-service
+docker compose up --build
+```
+
+Abra **http://localhost:8080** e aperte os botões. A primeira vez leva alguns minutos: a imagem é construída e são
+carregados dois anos de vendas de uma loja real (36 mil vendas, 780 mil itens, [dados públicos](src/main/resources/demo/README.md)).
+
+| | |
+|---|---|
+| Documentação da API (Swagger) | http://localhost:8080/swagger-ui.html |
+| Logins de teste, senha `demo1234` | `ana@example.com` (cliente), `admin@example.com` |
+| Banco de dados | `localhost:5433`; banco, usuário e senha `orders` |
+
+Alguma porta ocupada? `APP_PORT=8090 DB_PORT=5440 docker compose up`. Para recomeçar do zero: `docker compose down -v`.
+
+## Seis problemas e suas soluções
+
+| Problema | Solução | Medido ou provado por |
+|---|---|---|
+| [Vender a mesma unidade duas vezes](docs/cases.md#1-selling-the-same-unit-twice) | Verificar e descontar num único `UPDATE` | 500 unidades, 1.000 compradores: a versão ingênua vendeu 1.000, esta vende 500 |
+| [O cliente clica duas vezes](docs/cases.md#2-the-customer-clicks-twice) | `Idempotency-Key`, garantida por chave primária | 32 cópias simultâneas geram um pedido |
+| [Dinheiro de um pedido morto](docs/cases.md#3-money-for-a-dead-order) | Trava na linha e uma lista de revisão | Pagamento contra expiração, 15 vezes por build |
+| [O Kafka caiu](docs/cases.md#4-kafka-is-down) | Outbox transacional | A CI desliga o Kafka e continua vendendo |
+| [O relatório lento](docs/cases.md#5-the-slow-report) | Projeção alimentada por eventos | 1 milhão de pedidos: **616 ms para 14 ms** |
+| [O dinheiro bate?](docs/cases.md#6-does-the-money-match) | Um único join em vez de uma consulta por linha | 50 mil linhas: **21 s para 0,2 s** |
+
+A documentação detalhada está em inglês: [casos](docs/cases.md), [medições](docs/benchmarks.md) e [decisões](docs/decisions.md).

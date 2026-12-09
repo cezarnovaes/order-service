@@ -1,0 +1,46 @@
+# Decisions
+
+What was chosen, over what, and when that would stop being right.
+
+### One application, not microservices
+Orders, stock and payments change together, and one database transaction keeps them consistent for free. Split apart they
+would need sagas and compensation to get back the same guarantee. The packages do not depend on each other in circles, and
+reporting already learns about orders only through events, so it is the first that could leave.
+**Reconsider when** separate teams need to release separately.
+
+### Packages by business area, not by layer
+`order/` holds the controller, the logic and the data access of orders. A change to orders touches one folder, and most
+classes can be package-private, so the compiler stops other areas from using them.
+
+### JPA for entities, SQL for everything that competes
+Hibernate is comfortable for loading an order and changing its state. Stock, idempotency and reconciliation depend on
+exactly which statement runs and what it locks, so they are written in SQL where that can be seen.
+
+### `READ COMMITTED` and explicit locks, not `SERIALIZABLE`
+`SERIALIZABLE` would be simpler to reason about, but fails transactions under contention and every caller must retry. The
+few places that compete are known and tested. **Reconsider when** they stop being few.
+
+### A hand-written outbox, not Debezium or Spring Modulith
+Debezium reads the database log: lower delay, but another system to run. Spring Modulith's event registry would save
+code; writing the relay made ordering and failure explicit. **Reconsider when** half a second of delay is too much.
+
+### Kafka, for one consumer
+An in-process listener would do for a single report. Kafka is here because the second consumer (e-mail, invoices, the
+warehouse) should not require touching the order code. It is the piece to remove first if that never comes.
+
+### UUIDv7 for order ids
+A sequence tells customers how many orders exist; a random UUID scatters index writes. Version 7 starts with the time, so
+new rows go to the end of the index. It does reveal when the order was created, which the customer knows anyway.
+
+### Tokens signed with a shared secret
+The service both issues and checks its tokens, so HS256 is enough. **Reconsider when** another service has to check them:
+then RS256 and an identity provider. Spring's resource server makes that a configuration change.
+
+### Real databases in tests
+H2 has neither `SKIP LOCKED` behaviour nor partial indexes nor advisory locks like PostgreSQL's, so a green test there
+proves little. Containers cost about 30 seconds per build.
+
+### AWS: one EC2 instance, not ECS, MSK and a load balancer
+About 35 dollars a month instead of several hundred, for a demonstration that tolerates downtime. Only CloudFront can
+reach it, the database has no public address, and there is no SSH. Two gaps a real shop would close: CloudFront talks to
+the instance over HTTP, and everything stops if the instance does.
