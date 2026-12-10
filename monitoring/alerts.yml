@@ -29,7 +29,7 @@ groups:
         expr: orders_overdue_oldest_seconds > 300
         for: 1m
         annotations:
-          summary: An unpaid order is over five minutes past its deadline; its stock stays reserved
+          summary: An unpaid order should have been cancelled over five minutes ago; its stock stays reserved
       - alert: EventLost
         expr: increase(events_dead_total[1h]) > 0
         annotations:

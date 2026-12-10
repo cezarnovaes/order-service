@@ -65,6 +65,7 @@ secret() { aws ssm get-parameter --region ${region} --with-decryption --name "/$
   echo "DB_HOST=${db_host}"
   echo "DB_PORT=5432"
   echo "KAFKA_BOOTSTRAP_SERVERS=kafka:9092"
+  echo "LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs" # one JSON object per line, request id included
   for key in DB_PASSWORD JWT_SECRET PAYMENT_WEBHOOK_SECRET ADMIN_PASSWORD; do value=$(secret $key); echo "$key=$value"; done
 } > app.env
 docker compose pull app

@@ -19,14 +19,18 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
 
-@Isolated("The expiry job takes any overdue order in the database, so these tests reschedule other orders and must run alone")
+// The expiry job takes any overdue order in the database, so these tests reschedule other orders. That is safe because
+// JUnit runs one test at a time here; turning on parallel tests would need @Isolated on this class.
 class OrderExpiryTest extends IntegrationTest {
 
     private static final Caller ADMIN = new Caller(0, true);
+    /** The 30-minute window plus the 5-minute grace for late payments: only then does the job cancel. */
+    private static final Duration WINDOW_AND_GRACE = Duration.ofMinutes(35);
+    /** Comfortably past both. */
+    private static final Duration OVERDUE = WINDOW_AND_GRACE.plusMinutes(2);
 
     @Autowired
     PlaceOrder placeOrder;
@@ -50,11 +54,11 @@ class OrderExpiryTest extends IntegrationTest {
     }
 
     @Test
-    void an_unpaid_order_gives_its_stock_back_after_the_window_and_not_before() {
+    void an_unpaid_order_gives_its_stock_back_after_the_window_and_the_grace_and_not_before() {
         long product = newProduct("10.00", 5);
         Order order = orderOf(product);
 
-        clock.advance(Duration.ofMinutes(29));
+        clock.advance(WINDOW_AND_GRACE.minusMinutes(1));
         job.run();
         assertThat(stockOf(product)).isEqualTo(4);
 
@@ -72,7 +76,7 @@ class OrderExpiryTest extends IntegrationTest {
         }
         assertThat(stockOf(product)).isZero();
 
-        clock.advance(Duration.ofMinutes(31));
+        clock.advance(OVERDUE);
         Callable<Void> instance = () -> {
             job.run();
             return null;
@@ -87,7 +91,7 @@ class OrderExpiryTest extends IntegrationTest {
     void an_order_being_paid_right_now_is_left_alone() throws Exception {
         long product = newProduct("10.00", 1);
         Order order = orderOf(product);
-        clock.advance(Duration.ofMinutes(31));
+        clock.advance(OVERDUE);
         jdbc.sql("update orders set expires_at = now() + interval '1 year' where status = 'PENDING_PAYMENT' and id <> :id")
                 .param("id", order.getId()).update(); // other tests' leftovers would only take time
 
@@ -121,9 +125,14 @@ class OrderExpiryTest extends IntegrationTest {
         assertThat(stockOf(product)).isEqualTo(1);
     }
 
-    private static PaymentEvent chargeFor(Order order) {
+    /** Charged now, in the test's time. */
+    private PaymentEvent chargeFor(Order order) {
+        return chargeFor(order, clock.instant());
+    }
+
+    private static PaymentEvent chargeFor(Order order, Instant chargedAt) {
         String id = UUID.randomUUID().toString();
-        return new PaymentEvent("evt_" + id, "ch_" + id, order.getId(), order.getTotal(), Instant.now());
+        return new PaymentEvent("evt_" + id, "ch_" + id, order.getId(), order.getTotal(), chargedAt);
     }
 
     /**
@@ -136,7 +145,7 @@ class OrderExpiryTest extends IntegrationTest {
         for (int round = 0; round < 10; round++) {
             long product = newProduct("10.00", 1);
             Order order = orderOf(product);
-            clock.advance(Duration.ofMinutes(31));
+            clock.advance(OVERDUE);
             long payLate = round % 2 == 0 ? 50 : 0;
             long expireLate = round % 2 == 0 ? 0 : 50;
 
@@ -175,7 +184,33 @@ class OrderExpiryTest extends IntegrationTest {
         assertThat(stockOf(product)).isZero();
     }
 
-    /** No job ran: the payment alone notices the deadline. */
+    /** Our side was down at 29:50; the gateway's retry arrives after the deadline. The customer paid in time. */
+    @Test
+    void a_payment_made_in_time_but_delivered_late_still_counts_within_the_grace() {
+        long product = newProduct("10.00", 1);
+        Order order = orderOf(product);
+        Instant chargedAt = order.getExpiresAt().minusSeconds(10);
+        clock.advance(WINDOW_AND_GRACE.minusMinutes(1));
+
+        job.run(); // the job waits for the grace too, whichever runs first
+        assertThat(payments.record(chargeFor(order, chargedAt))).isEqualTo(PaymentService.Result.APPLIED);
+        assertThat(statusOf(order)).isEqualTo(PAID);
+        assertThat(stockOf(product)).isZero();
+    }
+
+    @Test
+    void a_payment_made_in_time_but_delivered_after_the_grace_is_refused() {
+        long product = newProduct("10.00", 1);
+        Order order = orderOf(product);
+        Instant chargedAt = order.getExpiresAt().minusSeconds(10);
+        clock.advance(WINDOW_AND_GRACE.plusSeconds(1));
+
+        assertThat(payments.record(chargeFor(order, chargedAt))).isEqualTo(PaymentService.Result.REVIEW);
+        assertThat(statusOf(order)).isEqualTo(CANCELLED);
+        assertThat(stockOf(product)).isEqualTo(1);
+    }
+
+    /** No job ran, and could not have yet: the payment alone notices it was charged after the deadline. */
     @Test
     void a_payment_after_the_deadline_cancels_the_order_even_before_the_job_runs() {
         long product = newProduct("10.00", 1);
@@ -196,7 +231,7 @@ class OrderExpiryTest extends IntegrationTest {
         Order stuck = orderOf(broken);
         clock.advance(Duration.ofSeconds(1)); // the stuck order is the oldest, so it comes first
         Order other = orderOf(healthy);
-        clock.advance(Duration.ofMinutes(31));
+        clock.advance(OVERDUE);
         // Giving the unit back now overflows the column: one order whose cancellation keeps failing
         jdbc.sql("update products set stock = 2147483647 where id = :id").param("id", broken).update();
 
@@ -223,7 +258,7 @@ class OrderExpiryTest extends IntegrationTest {
         Order stuck = orderOf(broken);
         clock.advance(Duration.ofSeconds(1));
         Order other = orderOf(healthy);
-        clock.advance(Duration.ofMinutes(31));
+        clock.advance(OVERDUE);
         jdbc.sql("""
                 create function refuse_cancelling() returns trigger language plpgsql as $$
                 begin raise exception 'this order cannot be saved'; end $$""").update();

@@ -41,6 +41,7 @@ class DemoData implements SmartInitializingSingleton {
     @Transactional
     public void afterSingletonsInstantiated() {
         jdbc.execute("set local lock_timeout = 0");
+        jdbc.execute("set local statement_timeout = 0"); // the bulk insert of two years of sales takes longer than the pool allows
         jdbc.execute("select pg_advisory_xact_lock(7301002)"); // two instances starting together load it once
         if (Boolean.TRUE.equals(jdbc.queryForObject("select exists (select 1 from accounts)", Boolean.class))) {
             return;

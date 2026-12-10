@@ -21,7 +21,6 @@ import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.kafka.KafkaException;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -29,7 +28,8 @@ import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-@Isolated("The relay takes every pending event in the database, so these tests clear the outbox and must run alone")
+// The relay takes every pending event in the database, so these tests clear the outbox. That is safe because JUnit
+// runs one test at a time here; turning on parallel tests would need @Isolated on this class.
 class OutboxTest extends IntegrationTest {
 
     @Autowired

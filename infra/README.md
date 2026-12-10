@@ -7,7 +7,7 @@ flowchart LR
     github[GitHub Actions] -- "short-lived token" --> ssm[Systems Manager] --> ec2
 ```
 
-**It costs about 35 to 40 US dollars a month while it exists**, and a budget alert warns by e-mail. It has been validated but
+**It costs about 40 to 46 US dollars a month while it exists**, and a budget alert warns by e-mail. It has been validated but
 never applied, so expect to fix something the first time.
 
 ```bash
@@ -33,5 +33,7 @@ parameter `/order-service/ADMIN_PASSWORD` (Systems Manager, Parameter Store, sho
 someone instead, apply with `-var public_demo=true`: that brings the sample data, and also its public logins and a
 page that signs payments, so anyone can mark orders as paid. Never with real customers.
 
-Deploys take a full commit SHA from `main`, never `latest`. The workflow can only run the deploy script, through the
-`order-service-deploy` document, and AWS rejects anything that does not look like a SHA.
+Deploys take a full commit SHA from `main`, never `latest`. The workflow checks with GitHub that the commit is on `main`,
+and runs only from `main`: the `demo` environment allows no other branch, so a branch with an edited workflow cannot
+deploy, and `main` only takes changes whose CI passed. On AWS the workflow can only run the deploy script, through the
+`order-service-deploy` document, which rejects anything that does not look like a SHA.
