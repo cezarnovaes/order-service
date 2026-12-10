@@ -66,7 +66,10 @@ class ReconciliationService {
     private Run reconcile(Instant from, Instant to, String checksum, List<SettlementFile.Line> lines) {
         record Upload(long id, boolean changed) {
         }
-        // One upload at a time: two files that share a charge must see each other, or neither would report it
+        // One upload at a time: two files that share a charge must see each other, or neither would report it.
+        // The pool's 5-second lock timeout applies to this lock too, and a large file can take longer than that: the next
+        // upload must wait its turn, not fail. SET LOCAL ends with this transaction.
+        jdbc.sql("set local lock_timeout = '2min'").update();
         jdbc.sql("select pg_advisory_xact_lock(:id)").param("id", LOCK_ID).query(row -> { });
         Upload upload = jdbc.sql("""
                         insert into settlement_runs (checksum, period_from, period_to, line_count)
@@ -91,7 +94,7 @@ class ReconciliationService {
         others.addAll(daysSharingCharges(upload.id(), from, to));
         compare(upload.id());
         others.forEach(this::compare);
-        return get(upload.id(), 0);
+        return read(upload.id(), 0); // no other upload can change it now: this one holds the lock
     }
 
     /**
@@ -120,6 +123,10 @@ class ReconciliationService {
     /** Several queries, one moment: a corrected file arriving in between must not mix into the answer. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     Run get(long runId, long after) {
+        return read(runId, after);
+    }
+
+    private Run read(long runId, long after) {
         record Header(Instant from, Instant to, int lines) {
         }
         Header header = jdbc.sql("select period_from, period_to, line_count from settlement_runs where id = :id")

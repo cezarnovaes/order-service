@@ -13,8 +13,6 @@ import jakarta.persistence.EntityManager;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
-import java.util.EnumSet;
-import java.util.Set;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -94,14 +92,15 @@ class OrderExpiryTest extends IntegrationTest {
                 .param("id", order.getId()).update(); // other tests' leftovers would only take time
 
         transaction.executeWithoutResult(status -> {
-            payments.record(chargeFor(order));
-            // the payment holds the order's lock; the job must step around it instead of waiting
+            // too late, so the payment cancels the order itself, holding its lock until the commit
+            assertThat(payments.record(chargeFor(order))).isEqualTo(PaymentService.Result.REVIEW);
+            // the job must step around it instead of waiting
             assertThat(CompletableFuture.runAsync(job::run)).succeedsWithin(Duration.ofSeconds(3));
         });
 
         job.run();
-        assertThat(statusOf(order)).isEqualTo(PAID);
-        assertThat(stockOf(product)).isZero();
+        assertThat(statusOf(order)).isEqualTo(CANCELLED);
+        assertThat(stockOf(product)).isEqualTo(1); // given back once, not by both
     }
 
     @Test
@@ -128,12 +127,12 @@ class OrderExpiryTest extends IntegrationTest {
     }
 
     /**
-     * The two tests above, without choreography: whoever wins, the books must balance. Left alone the job always won,
-     * so the side that starts a few milliseconds late alternates, and both outcomes must show up.
+     * The two tests above, without choreography. Left alone the job always won, so the side that starts a few
+     * milliseconds late alternates. Whoever wins, the deadline decides: a late payment is refused, the stock comes back
+     * once, and the answer is the same in every round.
      */
     @Test
-    void payment_racing_expiry_never_loses_money_or_stock() throws Exception {
-        Set<PaymentService.Result> outcomes = EnumSet.noneOf(PaymentService.Result.class);
+    void payment_racing_expiry_ends_the_same_way_whoever_wins() throws Exception {
         for (int round = 0; round < 10; round++) {
             long product = newProduct("10.00", 1);
             Order order = orderOf(product);
@@ -153,18 +152,41 @@ class OrderExpiryTest extends IntegrationTest {
             var attempts = race(List.of(pay, expire));
 
             assertThat(attempts).allMatch(Attempt::succeeded);
-            PaymentService.Result outcome = attempts.getFirst().value();
-            outcomes.add(outcome);
-            if (outcome == PaymentService.Result.APPLIED) {
-                assertThat(statusOf(order)).isEqualTo(PAID);
-                assertThat(stockOf(product)).isZero();
-            } else {
-                assertThat(outcome).isEqualTo(PaymentService.Result.REVIEW);
-                assertThat(statusOf(order)).isEqualTo(CANCELLED);
-                assertThat(stockOf(product)).isEqualTo(1);
-            }
+            assertThat(attempts.getFirst().value()).isEqualTo(PaymentService.Result.REVIEW);
+            assertThat(statusOf(order)).isEqualTo(CANCELLED);
+            assertThat(stockOf(product)).isEqualTo(1);
         }
-        assertThat(outcomes).containsExactlyInAnyOrder(PaymentService.Result.APPLIED, PaymentService.Result.REVIEW);
+    }
+
+    @Test
+    void a_payment_one_second_before_the_deadline_is_applied_even_racing_the_job() throws Exception {
+        long product = newProduct("10.00", 1);
+        Order order = orderOf(product);
+        clock.advance(Duration.ofMinutes(30).minusSeconds(1));
+
+        var attempts = race(List.<Callable<PaymentService.Result>>of(() -> payments.record(chargeFor(order)), () -> {
+            job.run();
+            return null;
+        }));
+
+        assertThat(attempts).allMatch(Attempt::succeeded);
+        assertThat(attempts.getFirst().value()).isEqualTo(PaymentService.Result.APPLIED);
+        assertThat(statusOf(order)).isEqualTo(PAID);
+        assertThat(stockOf(product)).isZero();
+    }
+
+    /** No job ran: the payment alone notices the deadline. */
+    @Test
+    void a_payment_after_the_deadline_cancels_the_order_even_before_the_job_runs() {
+        long product = newProduct("10.00", 1);
+        Order order = orderOf(product);
+        clock.advance(Duration.ofMinutes(30));
+
+        assertThat(payments.record(chargeFor(order))).isEqualTo(PaymentService.Result.REVIEW);
+        assertThat(statusOf(order)).isEqualTo(CANCELLED);
+        assertThat(stockOf(product)).isEqualTo(1);
+        assertThat(jdbc.sql("select review_reason from payments where order_id = :id").param("id", order.getId())
+                .query(String.class).single()).isEqualTo("ORDER_CANCELLED");
     }
 
     @Test
@@ -188,5 +210,36 @@ class OrderExpiryTest extends IntegrationTest {
         job.run();
         assertThat(statusOf(stuck)).isEqualTo(CANCELLED);
         assertThat(job.oldestOverdueSeconds()).isZero();
+    }
+
+    /**
+     * Here the order's own row cannot be written, which Hibernate only tries at the flush. Failing at the commit instead
+     * would escape the job's handling of that one order.
+     */
+    @Test
+    void an_order_whose_row_cannot_be_saved_does_not_hold_up_the_others() {
+        long broken = newProduct("10.00", 1);
+        long healthy = newProduct("10.00", 1);
+        Order stuck = orderOf(broken);
+        clock.advance(Duration.ofSeconds(1));
+        Order other = orderOf(healthy);
+        clock.advance(Duration.ofMinutes(31));
+        jdbc.sql("""
+                create function refuse_cancelling() returns trigger language plpgsql as $$
+                begin raise exception 'this order cannot be saved'; end $$""").update();
+        jdbc.sql("create trigger refuse_cancelling before update on orders for each row when (old.id = '%s') execute function refuse_cancelling()"
+                .formatted(stuck.getId())).update();
+        try {
+            job.run();
+            assertThat(statusOf(other)).isEqualTo(CANCELLED);
+            assertThat(statusOf(stuck)).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(stockOf(broken)).isZero(); // the unit given back was rolled back with the rest
+        } finally {
+            jdbc.sql("drop trigger refuse_cancelling on orders").update();
+            jdbc.sql("drop function refuse_cancelling()").update();
+        }
+        job.run();
+        assertThat(statusOf(stuck)).isEqualTo(CANCELLED);
+        assertThat(stockOf(broken)).isEqualTo(1);
     }
 }

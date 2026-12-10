@@ -59,6 +59,8 @@ clean up after a crash. A hash of the cart catches a key reused for a different 
 
 An unpaid order holds stock, so it is cancelled after 30 minutes. A payment can arrive in that very second.
 Payment, cancellation and expiry all lock the order row first, so one of them wins and the other sees the result.
+The deadline decides, not the race: a payment that arrives after it is refused, and cancels the order itself if the job has not
+got there yet. Whichever instance runs first, the answer is the same.
 
 If the payment loses, the customer **was still charged**. Answering the webhook with an error makes the gateway retry for
 days while nobody knows. So [`PaymentService`](../src/main/java/com/cezar/orders/payment/PaymentService.java) accepts

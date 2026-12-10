@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.oneOf;
+import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -16,6 +17,7 @@ import com.cezar.orders.outbox.OutboxRelay;
 import com.cezar.orders.payment.PaymentEvent;
 import com.cezar.orders.payment.PaymentService;
 import com.cezar.orders.support.IntegrationTest;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,12 +28,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.admin.ConfigEntry;
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.config.ConfigResource;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.kafka.listener.ListenerExecutionFailedException;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -51,6 +62,12 @@ class SalesProjectionTest extends IntegrationTest {
     KafkaConnectionDetails connection;
     @Autowired
     TransactionTemplate transaction;
+    @Autowired
+    DefaultErrorHandler errors;
+    @Autowired
+    KafkaListenerEndpointRegistry listeners;
+    @Autowired
+    MeterRegistry metrics;
 
     private record Sales(long units, BigDecimal revenue) {
     }
@@ -101,9 +118,13 @@ class SalesProjectionTest extends IntegrationTest {
     }
 
     private static String paid(String eventId, String... items) {
+        return paidAt("2026-01-01T00:00:00Z", eventId, items);
+    }
+
+    private static String paidAt(String paidAt, String eventId, String... items) {
         return """
-                {"eventId":"%s","type":"OrderPaid","data":{"paidAt":"2026-01-01T00:00:00Z","items":[%s]}}"""
-                .formatted(eventId, String.join(",", items));
+                {"eventId":"%s","type":"OrderPaid","data":{"paidAt":"%s","items":[%s]}}"""
+                .formatted(eventId, paidAt, String.join(",", items));
     }
 
     private static String item(long product, String quantity, String price) {
@@ -120,7 +141,9 @@ class SalesProjectionTest extends IntegrationTest {
                 paid(UUID.randomUUID().toString(), item(product, "1", "null")),
                 paid(UUID.randomUUID().toString(), item(product, "1", "\"cheap\"")),
                 paid(UUID.randomUUID().toString(), item(product, "-5", "10.00")),
-                paid(UUID.randomUUID().toString(), item(Long.MAX_VALUE, "1", "10.00"))); // no such product
+                paid(UUID.randomUUID().toString(), item(Long.MAX_VALUE, "1", "10.00")), // no such product
+                // a moment Instant accepts but a date cannot hold
+                paidAt("+1000000000-01-01T00:00:00Z", UUID.randomUUID().toString(), item(product, "1", "10.00")));
         hopeless.forEach(message -> kafka.send("orders.events", key, message));
         kafka.send("orders.events", key, paid(UUID.randomUUID().toString(), item(product, "1", "10.00")));
 
@@ -166,6 +189,40 @@ class SalesProjectionTest extends IntegrationTest {
         });
 
         await().atMost(Duration.ofSeconds(30)).until(() -> salesOf(product).units() == 2);
+    }
+
+    /**
+     * The test above covers the errors we know about. This one is an error nobody foresaw, a bug: retrying it would
+     * block the partition for ever, so it goes to the dead-letter topic, while a database outage is retried.
+     */
+    @Test
+    void only_an_outage_is_retried_and_any_other_error_is_set_aside() {
+        var record = new ConsumerRecord<>("orders.events", 0, 0L, "k", "{}");
+        var container = listeners.getListenerContainers().iterator().next();
+        double dead = metrics.counter("events.dead").count();
+
+        boolean setAside = errors.handleOne(new ListenerExecutionFailedException("bug", new IllegalStateException("unforeseen")),
+                record, mock(Consumer.class), container);
+        assertThat(setAside).isTrue();
+        assertThat(metrics.counter("events.dead").count()).isEqualTo(dead + 1);
+
+        var otherRecord = new ConsumerRecord<>("orders.events", 0, 1L, "k", "{}");
+        boolean retried = !errors.handleOne(new ListenerExecutionFailedException("outage", new CannotAcquireLockException("locked")),
+                otherRecord, mock(Consumer.class), container);
+        assertThat(retried).isTrue();
+        assertThat(metrics.counter("events.dead").count()).isEqualTo(dead + 1);
+    }
+
+    /** The consumer forgets handled events after 30 days, which is only safe if Kafka forgets them sooner. */
+    @Test
+    void the_topic_keeps_events_for_less_time_than_the_consumer_remembers_them() throws Exception {
+        try (var admin = AdminClient.create(Map.of("bootstrap.servers", String.join(",", connection.getBootstrapServers())))) {
+            var topic = new ConfigResource(ConfigResource.Type.TOPIC, "orders.events");
+            var retention = admin.describeConfigs(List.of(topic)).all().get().get(topic).get("retention.ms");
+            assertThat(Duration.ofMillis(Long.parseLong(retention.value()))).isEqualTo(Duration.ofDays(7)).isLessThan(Duration.ofDays(30));
+            // set on the topic itself: the broker default happens to be a week too, but it is not ours to rely on
+            assertThat(retention.source()).isEqualTo(ConfigEntry.ConfigSource.DYNAMIC_TOPIC_CONFIG);
+        }
     }
 
     private static void pause(Duration time) {

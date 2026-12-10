@@ -8,6 +8,8 @@ import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -27,7 +29,7 @@ class SalesProjection {
     private record Line(long productId, int quantity, BigDecimal unitPrice) {
     }
 
-    private record Sale(UUID eventId, Instant paidAt, List<Line> lines) {
+    private record Sale(UUID eventId, LocalDate day, List<Line> lines) {
     }
 
     private final JdbcClient jdbc;
@@ -43,8 +45,18 @@ class SalesProjection {
     @KafkaListener(topics = "${app.outbox.topic}")
     void on(String message) {
         Sale sale = parse(message);
-        if (sale != null) {
+        if (sale == null) {
+            return;
+        }
+        try {
             transaction.executeWithoutResult(status -> count(sale));
+        } catch (UncategorizedSQLException e) {
+            // Spring does not recognise PostgreSQL's lock timeout. A busy row is an outage to wait out, and only those
+            // are retried (KafkaConfig): left uncategorized, this sale would go to the dead-letter topic
+            if (e.getSQLException() != null && "55P03".equals(e.getSQLException().getSQLState())) {
+                throw new CannotAcquireLockException(e.getMessage(), e);
+            }
+            throw e;
         }
     }
 
@@ -52,7 +64,6 @@ class SalesProjection {
         if (!firstTime(sale.eventId())) {
             return;
         }
-        LocalDate day = LocalDate.ofInstant(sale.paidAt(), ZoneOffset.UTC);
         for (Line line : sale.lines()) {
             jdbc.sql("""
                             insert into daily_product_sales (day, product_id, units, revenue)
@@ -60,7 +71,7 @@ class SalesProjection {
                             on conflict (day, product_id) do update
                             set units = daily_product_sales.units + excluded.units,
                                 revenue = daily_product_sales.revenue + excluded.revenue""")
-                    .param("day", day)
+                    .param("day", sale.day())
                     .param("productId", line.productId())
                     .param("units", line.quantity())
                     .param("revenue", line.unitPrice().multiply(BigDecimal.valueOf(line.quantity())))
@@ -74,7 +85,7 @@ class SalesProjection {
                 .update() == 1;
     }
 
-    /** Kafka keeps messages for a week by default, so nothing this old can be delivered again. */
+    /** The topic keeps messages for a week (KafkaConfig.RETENTION), so nothing this old can be delivered again. */
     @Scheduled(cron = "0 30 3 * * *")
     void forgetOldEvents() {
         jdbc.sql("delete from processed_events where processed_at < now() - interval '30 days'").update();
@@ -92,8 +103,9 @@ class SalesProjection {
                     .map(SalesProjection::line)
                     .sorted(Comparator.comparingLong(Line::productId)) // same lock order in every consumer
                     .toList();
-            return new Sale(UUID.fromString(event.required("eventId").asString()),
-                    Instant.parse(data.required("paidAt").asString()), lines);
+            // Converted here, so that a date Instant accepts but LocalDate cannot hold counts as malformed too
+            LocalDate day = LocalDate.ofInstant(Instant.parse(data.required("paidAt").asString()), ZoneOffset.UTC);
+            return new Sale(UUID.fromString(event.required("eventId").asString()), day, lines);
         } catch (RuntimeException e) {
             throw new MalformedEventException(e);
         }

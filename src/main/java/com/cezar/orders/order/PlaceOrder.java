@@ -70,8 +70,9 @@ public class PlaceOrder {
             var reserved = stock.reserve(productId, quantity);
             items.add(new OrderItem(productId, reserved.sku(), reserved.name(), reserved.price(), quantity));
         });
-        // Taken again after the reservations, which can wait on hot products: the customer gets the whole payment
-        // window, and the order is not dated earlier than it becomes visible to a reader paging through orders
+        // Taken again after the reservations, which can wait on hot products, so the customer gets the whole payment
+        // window. The order is still dated a moment before its commit: someone paging through the list right then
+        // can miss it on a page already read, and sees it on the next refresh
         Instant placedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
         Order order = orders.save(Order.place(orderId, customerId, items, placedAt, properties.paymentWindow()));
         events.publish("OrderPlaced", order);
