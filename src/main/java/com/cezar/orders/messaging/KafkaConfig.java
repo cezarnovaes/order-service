@@ -2,19 +2,31 @@ package com.cezar.orders.messaging;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Duration;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.common.config.TopicConfig;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.RecoverableDataAccessException;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.util.backoff.ExponentialBackOff;
 
 @Configuration
 class KafkaConfig {
+
+    /**
+     * Set here rather than left to the broker, because the consumer forgets the events it handled after 30 days
+     * (SalesProjection#forgetOldEvents). A message kept longer could be read again after an offset reset and be
+     * counted twice.
+     */
+    public static final Duration RETENTION = Duration.ofDays(7);
 
     /**
      * One copy is right for the single broker of the demo. On a real cluster set app.kafka.replicas to 3: with one copy,
@@ -24,7 +36,9 @@ class KafkaConfig {
     @Bean
     NewTopic ordersTopic(@Value("${app.outbox.topic}") String topic, @Value("${app.kafka.partitions}") int partitions,
                          @Value("${app.kafka.replicas}") short replicas) {
-        return TopicBuilder.name(topic).partitions(partitions).replicas(replicas).build();
+        return TopicBuilder.name(topic).partitions(partitions).replicas(replicas)
+                .config(TopicConfig.RETENTION_MS_CONFIG, String.valueOf(RETENTION.toMillis()))
+                .build();
     }
 
     @Bean
@@ -34,8 +48,9 @@ class KafkaConfig {
     }
 
     /**
-     * A message that can never succeed goes straight to the dead-letter topic. Anything else is taken as
-     * an outage on our side (database down) and retried without limit: giving up would lose sales.
+     * Only an outage on our side (database down, busy or locked) is retried, and without limit: giving up would lose
+     * sales. Everything else goes straight to the dead-letter topic, where an alert sees it, even an error nobody
+     * foresaw: retrying a bug for ever would stop a third of the sales from being counted, behind one message.
      */
     @Bean
     DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> kafka, MeterRegistry metrics) {
@@ -47,7 +62,9 @@ class KafkaConfig {
             deadLetters.accept(message, error);
             dead.increment(); // afterwards, because if Kafka refuses it this runs again
         }, backOff);
-        handler.addNotRetryableExceptions(MalformedEventException.class, DataIntegrityViolationException.class);
+        handler.defaultFalse(true);
+        handler.addRetryableExceptions(TransientDataAccessException.class, RecoverableDataAccessException.class,
+                DataAccessResourceFailureException.class, CannotCreateTransactionException.class);
         return handler;
     }
 }

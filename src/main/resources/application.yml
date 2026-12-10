@@ -12,6 +12,11 @@ spring:
       # A request waiting on a row lock must fail fast, not pile up behind a stuck transaction
       connection-init-sql: SET lock_timeout = '5s'
   flyway:
+    # A user of its own makes Spring give Flyway separate connections, without the pool's 5-second lock timeout:
+    # CREATE INDEX CONCURRENTLY waits for every transaction already using the table, and on a busy database one of
+    # them can last longer than that. With the pool's connections the migration would fail halfway.
+    user: ${spring.datasource.username}
+    password: ${spring.datasource.password}
     postgresql:
       # Flyway's default lock is held by a transaction, and CREATE INDEX CONCURRENTLY waits for every open transaction:
       # it would wait for Flyway itself, forever
@@ -38,6 +43,7 @@ spring:
     # KafkaConnection takes care of both, so that the application also starts without a broker
     admin:
       auto-create: false
+      modify-topic-configs: true # an existing topic also gets the retention set in KafkaConfig
     listener:
       auto-startup: false
       concurrency: 3 # one thread per partition

@@ -36,7 +36,11 @@ public class OrderLifecycle {
         this.clock = clock;
     }
 
-    /** Never throws for a business reason: the money already moved, so the caller has to record the outcome. */
+    /**
+     * Never throws for a business reason: the money already moved, so the caller has to record the outcome.
+     * A payment after the deadline is refused even if the expiry job has not reached the order yet, and cancels it
+     * itself: the answer depends on the deadline, not on which instance ran first.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     public PaymentOutcome applyPayment(UUID orderId, BigDecimal amount) {
         Order order = orders.findForUpdate(orderId).orElse(null);
@@ -47,6 +51,10 @@ public class OrderLifecycle {
             case CANCELLED -> PaymentOutcome.ORDER_CANCELLED;
             case PAID, SHIPPED -> PaymentOutcome.ALREADY_PAID;
             case PENDING_PAYMENT -> {
+                if (!clock.instant().isBefore(order.getExpiresAt())) { // the job's condition: expires_at <= now
+                    cancelAndRestock(order);
+                    yield PaymentOutcome.ORDER_CANCELLED;
+                }
                 if (order.getTotal().compareTo(amount) != 0) {
                     yield PaymentOutcome.AMOUNT_MISMATCH;
                 }

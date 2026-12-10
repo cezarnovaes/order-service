@@ -19,16 +19,21 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class ReconciliationTest extends IntegrationTest {
 
     @Autowired
     ReconciliationService service;
+    @Autowired
+    TransactionTemplate transaction;
 
     private Instant from;
     private Instant to;
@@ -144,6 +149,31 @@ class ReconciliationTest extends IntegrationTest {
         var attempts = race(uploads);
         assertThat(attempts).allMatch(Attempt::succeeded);
         assertThat(service.get(attempts.getFirst().value().id(), 0).discrepancies()).hasSize(2); // the last one, whole
+    }
+
+    /**
+     * The lock is held here, as a large file would hold it, for longer than the pool's lock timeout. Without the lock the
+     * upload would finish at once; with the pool's timeout it would fail after five seconds.
+     */
+    @Test
+    void an_upload_waits_for_the_one_in_progress_however_long_it_takes() throws Exception {
+        byte[] file = file("waiting,1.00");
+        CompletableFuture<ReconciliationService.Run> upload = transaction.execute(status -> {
+            jdbc.sql("select pg_advisory_xact_lock(7301003)").query(row -> { });
+            var waiting = CompletableFuture.supplyAsync(() -> service.reconcile(from, to, file));
+            pause(Duration.ofSeconds(6));
+            assertThat(waiting).isNotDone();
+            return waiting;
+        });
+        assertThat(upload.get(10, TimeUnit.SECONDS).lines()).isEqualTo(1);
+    }
+
+    private static void pause(Duration time) {
+        try {
+            Thread.sleep(time);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test

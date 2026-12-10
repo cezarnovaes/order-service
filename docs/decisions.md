@@ -55,6 +55,11 @@ does not block writes, so the migration is safe on a large live table. The index
 went in while those tables were still empty. **Reconsider when** rows stop arriving in time order, as after a bulk
 import of old data; then a B-tree.
 
+The build waits for every transaction already using the table, so Flyway gets connections of its own, without the
+pool's 5-second lock timeout (`spring.flyway.user` in application.yml). If a build fails anyway, Flyway marks the migration
+as failed and may leave one index INVALID: drop both indexes the migration creates, run `flyway repair`, and start again.
+The comment inside the migration says less, but an applied migration cannot be edited without changing its checksum.
+
 ### Real databases in tests
 H2 has neither `SKIP LOCKED` behaviour nor partial indexes nor advisory locks like PostgreSQL's, so a green test there
 proves little. Containers cost about 30 seconds per build.

@@ -33,7 +33,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       sent in parallel and fail on its own, and a later event still never overtakes an earlier one.</li>
  *   <li>A failed event steps aside for a while, so events that keep failing cannot fill every batch. It is never
  *       given up: that would lose a sale, so it stays in the lag metric, whose alert is in monitoring/alerts.yml, until somebody looks.</li>
- *   <li>Crashing between the Kafka ack and the commit resends the event; consumers drop duplicates.</li>
+ *   <li>Crashing between the Kafka ack and the commit resends the event; consumers drop duplicates. The order holds
+ *       up to those duplicates: if a relay loses the lock with a send still in flight, its copy of an event can land
+ *       after the next relay has sent that event and the following ones.</li>
  * </ul>
  */
 @Component
