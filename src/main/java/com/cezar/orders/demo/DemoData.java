@@ -45,6 +45,7 @@ class DemoData implements SmartInitializingSingleton {
         if (Boolean.TRUE.equals(jdbc.queryForObject("select exists (select 1 from accounts)", Boolean.class))) {
             return;
         }
+        log.info("Loading two years of sales, which takes about a minute. The page opens when it is done.");
         long start = System.nanoTime();
         jdbc.execute("create temporary table stage_products (sku text, name text, price numeric) on commit drop");
         jdbc.execute("create temporary table stage_orders (invoice text, customer int, at timestamp, cancelled int) on commit drop");

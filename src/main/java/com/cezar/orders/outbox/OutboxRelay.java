@@ -32,7 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>A batch holds at most one event per aggregate (its oldest). Every event in it can therefore be
  *       sent in parallel and fail on its own, and a later event still never overtakes an earlier one.</li>
  *   <li>A failed event steps aside for a while, so events that keep failing cannot fill every batch. It is never
- *       given up: that would lose a sale, so it keeps the alarm on until somebody looks.</li>
+ *       given up: that would lose a sale, so it stays in the lag metric, whose alert is in monitoring/alerts.yml, until somebody looks.</li>
  *   <li>Crashing between the Kafka ack and the commit resends the event; consumers drop duplicates.</li>
  * </ul>
  */
@@ -142,8 +142,9 @@ public class OutboxRelay {
             future.get(Math.max(0, Duration.between(Instant.now(), deadline).toMillis()), TimeUnit.MILLISECONDS);
             return true;
         } catch (InterruptedException e) {
+            // Shutting down. Roll the batch back; whatever Kafka already has is sent again and dropped as a duplicate
             Thread.currentThread().interrupt();
-            return false;
+            throw new IllegalStateException("Interrupted while publishing", e);
         } catch (Exception e) {
             log.warn("Outbox event {} not published, will retry: {}", id, e.toString());
             return false;

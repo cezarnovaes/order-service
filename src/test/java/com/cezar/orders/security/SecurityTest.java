@@ -11,9 +11,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cezar.orders.support.IntegrationTest;
+import java.sql.Connection;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -37,6 +40,34 @@ class SecurityTest extends IntegrationTest {
     JsonMapper json;
     @Autowired
     JwtEncoder jwts;
+
+    @Autowired
+    DataSource database;
+
+    /** No transaction here, and Spring reports an exhausted pool differently outside one. */
+    @Test
+    void without_a_free_database_connection_a_login_is_told_to_come_back() throws Exception {
+        List<Connection> taken = new ArrayList<>();
+        try {
+            for (int i = 0; i < 20; i++) { // the size of the pool
+                taken.add(database.getConnection());
+            }
+            mvc.perform(post("/api/v1/auth/token").contentType(APPLICATION_JSON).content(credentials("a@example.com", "x")))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(header().string("Retry-After", "1"));
+        } finally {
+            for (Connection connection : taken) {
+                connection.close();
+            }
+        }
+    }
+
+    @Test
+    void text_that_the_database_cannot_store_is_bad_input_and_not_a_conflict() throws Exception {
+        mvc.perform(post("/api/v1/auth/token").contentType(APPLICATION_JSON).content(credentials("a\\u0000", "x")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
 
     private String emailOf(long id) {
         return jdbc.sql("select email from accounts where id = :id").param("id", id).query(String.class).single();

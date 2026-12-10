@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 /**
  * Creates the topics and starts the consumers once Kafka answers. Spring would do both while starting up,
  * and only then: with no broker at that moment the application would not start, or would start without topics.
- * Once connected, the Kafka client reconnects by itself.
+ * Once connected, the Kafka client reconnects by itself. Topics deleted after that come back when the application restarts.
  */
 @Component
 public class KafkaConnection {

@@ -10,7 +10,9 @@ import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Compares what we recorded with what the gateway says it settled. The file is loaded into a table and the
@@ -37,31 +39,40 @@ class ReconciliationService {
     record Run(long id, Instant from, Instant to, int lines, int discrepancyCount, List<Discrepancy> discrepancies) {
     }
 
+    private static final long LOCK_ID = 7_301_003;
+
     private final JdbcClient jdbc;
     private final JdbcTemplate batch;
+    private final TransactionTemplate transaction;
 
-    ReconciliationService(JdbcClient jdbc, JdbcTemplate batch) {
+    ReconciliationService(JdbcClient jdbc, JdbcTemplate batch, TransactionTemplate transaction) {
         this.jdbc = jdbc;
         this.batch = batch;
+        this.transaction = transaction;
     }
 
     /**
      * One run per period. A corrected file replaces the previous one; the same file again is only compared again,
      * because a late webhook may have fixed something since.
      */
-    @Transactional
     Run reconcile(Instant from, Instant to, byte[] content) {
+        List<SettlementFile.Line> lines = SettlementFile.parse(content); // before a connection is taken from the pool
+        String checksum = Hashing.sha256(content);
+        return transaction.execute(status -> reconcile(from, to, checksum, lines));
+    }
+
+    private Run reconcile(Instant from, Instant to, String checksum, List<SettlementFile.Line> lines) {
         record Upload(long id, boolean changed) {
         }
-        List<SettlementFile.Line> lines = SettlementFile.parse(content);
-        // The upsert locks the run, so two uploads for one period take turns
+        // One upload at a time: two files that share a charge must see each other, or neither would report it
+        jdbc.sql("select pg_advisory_xact_lock(:id)").param("id", LOCK_ID).query(row -> { });
         Upload upload = jdbc.sql("""
                         insert into settlement_runs (checksum, period_from, period_to, line_count)
                         values (:checksum, :from, :to, :count)
                         on conflict (period_from, period_to) do update
                             set checksum = excluded.checksum, line_count = excluded.line_count
                         returning id, old.checksum is distinct from new.checksum as changed""")
-                .param("checksum", Hashing.sha256(content))
+                .param("checksum", checksum)
                 .param("from", Timestamp.from(from))
                 .param("to", Timestamp.from(to))
                 .param("count", lines.size())
@@ -76,7 +87,8 @@ class ReconciliationService {
         return get(upload.id(), 0);
     }
 
-    @Transactional(readOnly = true)
+    /** Several queries, one moment: a corrected file arriving in between must not mix into the answer. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     Run get(long runId, long after) {
         record Header(Instant from, Instant to, int lines) {
         }

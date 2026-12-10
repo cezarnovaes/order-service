@@ -124,6 +124,20 @@ class ReconciliationTest extends IntegrationTest {
         assertThat(service.get(attempts.getFirst().value().id(), 0).discrepancies()).hasSize(2); // the last one, whole
     }
 
+    @Test
+    void files_of_two_days_loaded_at_once_still_notice_a_charge_settled_in_both() throws Exception {
+        String[] rows = IntStream.range(0, 300).mapToObj(n -> "both" + n + ",1.00").toArray(String[]::new);
+        for (int n = 0; n < 300; n++) {
+            payment("both" + n, "1.00", "APPLIED", from);
+        }
+        byte[] file = file(rows);
+        var attempts = race(List.<Callable<ReconciliationService.Run>>of(
+                () -> service.reconcile(from, to, file),
+                () -> service.reconcile(to, to.plus(Duration.ofDays(1)), file)));
+        assertThat(attempts).allMatch(Attempt::succeeded);
+        assertThat(attempts.stream().mapToInt(a -> a.value().discrepancyCount())).containsExactlyInAnyOrder(0, 300);
+    }
+
     /** A line listed by mistake and then corrected must leave no trace. */
     @Test
     void a_corrected_file_replaces_the_previous_one_completely() {

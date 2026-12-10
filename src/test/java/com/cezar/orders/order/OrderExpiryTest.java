@@ -87,6 +87,8 @@ class OrderExpiryTest extends IntegrationTest {
         long product = newProduct("10.00", 1);
         Order order = orderOf(product);
         clock.advance(Duration.ofMinutes(31));
+        jdbc.sql("update orders set expires_at = now() + interval '1 year' where status = 'PENDING_PAYMENT' and id <> :id")
+                .param("id", order.getId()).update(); // other tests' leftovers would only take time
 
         transaction.executeWithoutResult(status -> {
             payments.record(chargeFor(order));

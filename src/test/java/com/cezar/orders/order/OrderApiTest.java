@@ -84,6 +84,18 @@ class OrderApiTest extends IntegrationTest {
     }
 
     @Test
+    void a_refusal_says_which_field_is_wrong() throws Exception {
+        mvc.perform(post("/api/v1/orders").with(customer(newCustomer())).header("Idempotency-Key", "k")
+                        .contentType(APPLICATION_JSON).content("{\"items\":[{\"productId\":1,\"quantity\":0}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("items[0].quantity"))
+                .andExpect(jsonPath("$.errors[0].message").isNotEmpty());
+        mvc.perform(get("/api/v1/orders").param("limit", "0").with(customer(newCustomer())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("limit"));
+    }
+
+    @Test
     void the_idempotency_key_is_mandatory() throws Exception {
         mvc.perform(post("/api/v1/orders").with(customer(newCustomer()))
                         .contentType(APPLICATION_JSON).content("{\"items\":[{\"productId\":1,\"quantity\":1}]}"))

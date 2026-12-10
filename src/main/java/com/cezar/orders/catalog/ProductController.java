@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -97,9 +98,10 @@ class ProductController {
         return ProductView.of(service.update(id, body.version(), body.name(), body.price(), body.active()));
     }
 
-    @Operation(summary = "Add units to stock (admin)")
+    @Operation(summary = "Add units to stock (admin)", description = "Repeating a request with the same Idempotency-Key adds them once.")
     @PostMapping("/{id}/restock")
-    ProductView restock(@PathVariable long id, @Valid @RequestBody Restock body) {
-        return ProductView.of(service.restock(id, body.quantity()));
+    ProductView restock(@PathVariable long id, @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 100) String idempotencyKey,
+                        @Valid @RequestBody Restock body) {
+        return ProductView.of(service.restock(id, idempotencyKey, body.quantity()));
     }
 }

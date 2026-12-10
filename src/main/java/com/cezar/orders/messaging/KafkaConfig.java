@@ -1,5 +1,6 @@
 package com.cezar.orders.messaging;
 
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.beans.factory.annotation.Value;
@@ -36,9 +37,10 @@ class KafkaConfig {
         var backOff = new ExponentialBackOff(500, 2);
         backOff.setMaxInterval(10_000);
         var deadLetters = new DeadLetterPublishingRecoverer(kafka);
+        Counter dead = metrics.counter("events.dead"); // an alert watches it: the report is missing a sale
         var handler = new DefaultErrorHandler((message, error) -> {
-            metrics.counter("events.dead").increment(); // alert on this: the report is missing a sale
             deadLetters.accept(message, error);
+            dead.increment(); // afterwards, because if Kafka refuses it this runs again
         }, backOff);
         handler.addNotRetryableExceptions(MalformedEventException.class, DataIntegrityViolationException.class);
         return handler;

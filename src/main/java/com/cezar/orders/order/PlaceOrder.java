@@ -91,10 +91,10 @@ public class PlaceOrder {
                 .update() == 1;
     }
 
-    /** Unpaid orders hold stock for nothing. Simultaneous requests may slip past by a few, which does no harm. */
+    /** Unpaid orders hold stock for nothing. It limits orders, not units, and simultaneous requests may slip past by a few. */
     private void refuseHoarding(long customerId) {
         if (properties.maxUnpaid() > 0
-                && orders.countByCustomerIdAndStatus(customerId, OrderStatus.PENDING_PAYMENT) >= properties.maxUnpaid()) {
+                && orders.countUnpaid(customerId) >= properties.maxUnpaid()) {
             throw new DomainException(HttpStatus.CONFLICT, "TOO_MANY_UNPAID_ORDERS", "Pay or cancel an order before placing another");
         }
     }

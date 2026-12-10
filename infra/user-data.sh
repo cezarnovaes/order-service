@@ -57,7 +57,7 @@ secret() { aws ssm get-parameter --region ${region} --with-decryption --name "/$
   echo "DB_HOST=${db_host}"
   echo "DB_PORT=5432"
   echo "KAFKA_BOOTSTRAP_SERVERS=kafka:9092"
-  for key in DB_PASSWORD JWT_SECRET PAYMENT_WEBHOOK_SECRET; do echo "$key=$(secret $key)"; done
+  for key in DB_PASSWORD JWT_SECRET PAYMENT_WEBHOOK_SECRET; do value=$(secret $key); echo "$key=$value"; done
 } > app.env
 docker compose pull app
 docker compose up --detach --wait --wait-timeout 600

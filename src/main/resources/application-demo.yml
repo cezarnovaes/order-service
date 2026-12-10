@@ -5,4 +5,4 @@ app:
   payment:
     webhook-secret: ${PAYMENT_WEBHOOK_SECRET:demo-only-webhook-secret-do-not-use-in-production}
   order:
-    max-unpaid: 0 # the demo page and the load test buy a lot and pay little
+    max-unpaid: 1000000 # the demo page buys a lot and pays little

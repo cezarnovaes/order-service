@@ -1,0 +1,26 @@
+groups:
+  - name: order-service
+    rules:
+      - alert: ApplicationDown
+        expr: up{job="order-service"} == 0
+        for: 1m
+        annotations:
+          summary: The application does not answer
+      - alert: EventsNotReachingKafka
+        expr: outbox_oldest_unpublished_seconds > 60
+        for: 1m
+        annotations:
+          summary: An event has waited over a minute. Sales continue, but the report is falling behind
+      - alert: EventLost
+        expr: increase(events_dead_total[1h]) > 0
+        annotations:
+          summary: An event went to the dead-letter topic, so the report is missing it
+      - alert: GatewayContradictsItself
+        expr: increase(payments_received_total{result="CONFLICT"}[1h]) > 0 or (payments_received_total{result="CONFLICT"} unless payments_received_total{result="CONFLICT"} offset 1h)
+        annotations:
+          summary: The gateway reported one charge in two different ways
+      - alert: TooManyErrors
+        expr: sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) / sum(rate(http_server_requests_seconds_count[5m])) > 0.02
+        for: 2m
+        annotations:
+          summary: More than 2% of the requests fail

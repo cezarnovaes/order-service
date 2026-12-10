@@ -9,7 +9,9 @@ import org.springframework.data.jpa.repository.Query;
 
 interface OrderRepository extends JpaRepository<Order, UUID> {
 
-    long countByCustomerIdAndStatus(long customerId, OrderStatus status);
+    /** The status is written into the query because PostgreSQL's partial index does not match a parameter. */
+    @Query("select count(o) from Order o where o.customerId = :customerId and o.status = com.cezar.orders.order.OrderStatus.PENDING_PAYMENT")
+    long countUnpaid(long customerId);
 
     /** The order and its items in one query. */
     @Query("select o from Order o left join fetch o.items where o.id = :id")

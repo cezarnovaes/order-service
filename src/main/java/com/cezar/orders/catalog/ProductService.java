@@ -5,6 +5,7 @@ import java.math.BigDecimal;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,10 +16,12 @@ class ProductService {
 
     private final ProductRepository products;
     private final StockService stock;
+    private final JdbcClient jdbc;
 
-    ProductService(ProductRepository products, StockService stock) {
+    ProductService(ProductRepository products, StockService stock, JdbcClient jdbc) {
         this.products = products;
         this.stock = stock;
+        this.jdbc = jdbc;
     }
 
     Page<Product> onSale(String text, Pageable pageable) {
@@ -51,9 +54,33 @@ class ProductService {
         return products.saveAndFlush(product); // so the response carries the new version
     }
 
+    /** A repeated request must not add the units again: the shop would sell goods it does not have. */
     @Transactional
-    Product restock(long id, int quantity) {
-        stock.release(id, quantity); // before the read, so the entity is loaded with the new amount
+    Product restock(long id, String idempotencyKey, int quantity) {
+        if (!products.existsById(id)) {
+            throw DomainException.notFound("Product");
+        }
+        int inserted = jdbc.sql("""
+                        insert into restocks (product_id, idempotency_key, quantity) values (:id, :key, :quantity)
+                        on conflict do nothing""")
+                .param("id", id)
+                .param("key", idempotencyKey)
+                .param("quantity", quantity)
+                .update();
+        if (inserted == 1) {
+            stock.release(id, quantity); // before the read, so the entity is loaded with the new amount
+        } else if (quantityOfRestock(id, idempotencyKey) != quantity) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_CONTENT, "IDEMPOTENCY_KEY_REUSED",
+                    "This Idempotency-Key was already used for a different quantity");
+        }
         return get(id);
+    }
+
+    private int quantityOfRestock(long id, String idempotencyKey) {
+        return jdbc.sql("select quantity from restocks where product_id = :id and idempotency_key = :key")
+                .param("id", id)
+                .param("key", idempotencyKey)
+                .query(Integer.class)
+                .single();
     }
 }

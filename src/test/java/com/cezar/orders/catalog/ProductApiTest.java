@@ -52,8 +52,17 @@ class ProductApiTest extends IntegrationTest {
                 .andExpect(jsonPath("$.code").value("DUPLICATE_SKU"));
 
         long id = jdbc.sql("select id from products where sku = :sku").param("sku", sku).query(Long.class).single();
-        mvc.perform(post("/api/v1/products/{id}/restock", id).with(admin()).contentType(APPLICATION_JSON).content("{\"quantity\":7}"))
-                .andExpect(jsonPath("$.stock").value(10));
+        for (int repetition = 0; repetition < 2; repetition++) { // the answer got lost and the admin tried again
+            mvc.perform(post("/api/v1/products/{id}/restock", id).with(admin()).header("Idempotency-Key", "delivery-1")
+                            .contentType(APPLICATION_JSON).content("{\"quantity\":7}"))
+                    .andExpect(jsonPath("$.stock").value(10));
+        }
+        mvc.perform(post("/api/v1/products/{id}/restock", id).with(admin()).header("Idempotency-Key", "delivery-1")
+                        .contentType(APPLICATION_JSON).content("{\"quantity\":8}"))
+                .andExpect(status().isUnprocessableContent());
+        mvc.perform(post("/api/v1/products/{id}/restock", Long.MAX_VALUE).with(admin()).header("Idempotency-Key", "delivery-1")
+                        .contentType(APPLICATION_JSON).content("{\"quantity\":7}"))
+                .andExpect(status().isNotFound());
         mvc.perform(put("/api/v1/products/{id}", id).with(admin()).contentType(APPLICATION_JSON)
                         .content("{\"name\":\"Lamp\",\"price\":8.00,\"active\":false,\"version\":0}"))
                 .andExpect(jsonPath("$.price").value(8.00))
