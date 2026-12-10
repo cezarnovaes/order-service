@@ -1,5 +1,5 @@
 # GitHub proves who it is with a short-lived token; AWS trusts it only for this repository's
-# "demo" environment, and only to run a command on this one instance.
+# "demo" environment, and only to run deploy.sh with a commit SHA on this one instance.
 
 # An account can have only one, so if yours has it already: -var create_github_oidc_provider=false
 resource "aws_iam_openid_connect_provider" "github" {
@@ -41,7 +41,7 @@ resource "aws_iam_role_policy" "deploy" {
         Action = "ssm:SendCommand"
         Resource = [
           aws_instance.app.arn,
-          "arn:aws:ssm:${var.region}::document/AWS-RunShellScript"
+          aws_ssm_document.deploy.arn
         ]
       },
       {
@@ -50,5 +50,28 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "*"
       }
     ]
+  })
+}
+
+# AWS-RunShellScript would let the deploy role run anything as root, including reading every secret.
+# This document runs one script, and only with a value that looks like a commit SHA.
+resource "aws_ssm_document" "deploy" {
+  name            = "${local.name}-deploy"
+  document_type   = "Command"
+  document_format = "YAML"
+  content = yamlencode({
+    schemaVersion = "2.2"
+    description   = "Deploys one image of the application, identified by its commit SHA"
+    parameters = {
+      tag = {
+        type           = "String"
+        allowedPattern = "^[0-9a-f]{40}$"
+      }
+    }
+    mainSteps = [{
+      action = "aws:runShellScript"
+      name   = "deploy"
+      inputs = { runCommand = ["/opt/${local.name}/deploy.sh {{ tag }}"] }
+    }]
   })
 }

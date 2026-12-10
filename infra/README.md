@@ -21,4 +21,10 @@ make the image public in the repository's Packages, and run the *Deploy to AWS* 
 To rotate the passwords, raise `secrets_version`, apply and deploy right away: the database changes its password at once, and the
 running application only learns the new one when it is deployed.
 
-There is one thing to know before using it for real: it starts the `demo` profile, whose logins are public.
+It starts empty, without the demo data. The administrator logs in with `alert_email` and the password kept in the SSM
+parameter `/order-service/ADMIN_PASSWORD` (Systems Manager, Parameter Store, show decrypted value). To show the demo to
+someone instead, apply with `-var public_demo=true`: that brings the sample data, and also its public logins and a
+page that signs payments, so anyone can mark orders as paid. Never with real customers.
+
+Deploys take a full commit SHA from `main`, never `latest`. The workflow can only run the deploy script, through the
+`order-service-deploy` document, and AWS rejects anything that does not look like a SHA.

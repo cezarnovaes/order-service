@@ -10,7 +10,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.cezar.orders.support.IntegrationTest;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,6 +41,22 @@ class ProductApiTest extends IntegrationTest {
 
         assertThat(stockOf(id)).isEqualTo(6);
         assertThat(products.findById(id).orElseThrow().getName()).isEqualTo("New name");
+    }
+
+    @Test
+    void admins_creating_the_same_sku_at_once_get_one_product_and_a_clear_refusal() throws Exception {
+        String body = "{\"sku\":\"%s\",\"name\":\"Lamp\",\"price\":10.50,\"stock\":3}".formatted(UUID.randomUUID());
+        List<Callable<String>> creates = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            creates.add(() -> {
+                var response = mvc.perform(post("/api/v1/products").with(admin()).contentType(APPLICATION_JSON).content(body))
+                        .andReturn().getResponse();
+                return response.getStatus() == 201 ? "created" : response.getContentAsString();
+            });
+        }
+        List<String> answers = race(creates).stream().map(Attempt::value).toList();
+        assertThat(answers).filteredOn("created"::equals).hasSize(1);
+        assertThat(answers).filteredOn(a -> !a.equals("created")).hasSize(7).allMatch(a -> a.contains("DUPLICATE_SKU"));
     }
 
     @Test

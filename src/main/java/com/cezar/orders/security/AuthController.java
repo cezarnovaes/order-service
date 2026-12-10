@@ -9,9 +9,7 @@ import jakarta.validation.constraints.Size;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
@@ -28,15 +26,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/auth")
 class AuthController {
 
-    private final JdbcClient jdbc;
+    private final Accounts accounts;
     private final PasswordEncoder passwords;
     private final JwtEncoder jwts;
     private final JwtProperties properties;
     private final Clock clock;
     private final String decoyHash;
 
-    AuthController(JdbcClient jdbc, PasswordEncoder passwords, JwtEncoder jwts, JwtProperties properties, Clock clock) {
-        this.jdbc = jdbc;
+    AuthController(Accounts accounts, PasswordEncoder passwords, JwtEncoder jwts, JwtProperties properties, Clock clock) {
+        this.accounts = accounts;
         this.passwords = passwords;
         this.jwts = jwts;
         this.properties = properties;
@@ -56,17 +54,10 @@ class AuthController {
     record Token(String accessToken, String tokenType, long expiresIn) {
     }
 
-    private record Account(long id, String passwordHash, String role) {
-    }
-
     @Operation(summary = "Exchange e-mail and password for a bearer token")
     @PostMapping("/token")
     Token token(@Valid @RequestBody Credentials credentials) {
-        Account account = jdbc.sql("select id, password_hash, role from accounts where email = :email")
-                .param("email", credentials.email().toLowerCase(Locale.ROOT))
-                .query(Account.class)
-                .optional()
-                .orElse(null);
+        Accounts.Account account = accounts.byEmail(credentials.email()).orElse(null);
         // Always verify one hash, so response time does not reveal which e-mails exist. (Sign-up does reveal
         // it, but there every wrong guess leaves an account behind.)
         boolean matches = passwords.matches(credentials.password(), account == null ? decoyHash : account.passwordHash());

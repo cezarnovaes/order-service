@@ -31,11 +31,8 @@ carregados dois anos de vendas de uma loja real (36 mil vendas, 780 mil itens, [
 | Logins de teste, senha `demo1234` | `ana@example.com` (cliente), `admin@example.com` |
 | Banco de dados | `localhost:5433`; banco, usuário e senha `orders` |
 
-Para ver gráficos do sistema funcionando (Prometheus e Grafana): `docker compose --profile monitoring up --build` e abra
-**http://localhost:3000**.
-
-Alguma porta ocupada? Crie um arquivo `.env` com, por exemplo, `APP_PORT=8090`. As outras são `DB_PORT`, `KAFKA_PORT` e
-`MANAGEMENT_PORT`. Para recomeçar do zero: `docker compose down -v`.
+Alguma porta ocupada? Crie um arquivo `.env` com, por exemplo, `APP_PORT=8090`. As outras são `DB_PORT`, `KAFKA_PORT`,
+`MANAGEMENT_PORT`, `PROMETHEUS_PORT`, `ALERTMANAGER_PORT` e `GRAFANA_PORT`. Para recomeçar do zero: `docker compose down -v`.
 
 ## Seis problemas e suas soluções
 
@@ -48,5 +45,77 @@ Alguma porta ocupada? Crie um arquivo `.env` com, por exemplo, `APP_PORT=8090`. 
 | [O relatório lento](docs/cases.md#5-the-slow-report) | Projeção alimentada por eventos | Vendas reais: **217 ms para 129 ms**; 1 milhão de pedidos gerados: **703 ms para 22 ms** ([por quê](docs/cases.md#5-the-slow-report)) |
 | [O dinheiro bate?](docs/cases.md#6-does-the-money-match) | Um único comando em vez de consultas por linha | 50 mil linhas: **52 s para 1,2 s** |
 
-O que [o teste de carga encontrou](docs/cases.md#what-the-load-test-found) quando todos os testes já estavam verdes é a
-parte mais interessante. A documentação detalhada está em inglês: [casos](docs/cases.md), [medições](docs/benchmarks.md) e [decisões](docs/decisions.md).
+[Como os números foram medidos, e como repetir](docs/benchmarks.md). A parte de que mais gosto é
+[o que o teste de carga encontrou](docs/cases.md#what-the-load-test-found) quando todos os testes já estavam verdes.
+A documentação detalhada está em inglês: [casos](docs/cases.md), [medições](docs/benchmarks.md) e [decisões](docs/decisions.md).
+
+## Como as partes se encaixam
+
+```mermaid
+flowchart LR
+    client([Cliente]) -- "faz o pedido" --> order
+    gateway([Gateway de pagamento]) -- "webhook assinado" --> payment
+    subgraph app [order-service]
+        payment --> order
+        order -- "reserva estoque" --> catalog
+        order -- "mesma transação" --> outbox
+        reporting
+        reconciliation
+    end
+    outbox -- relay --> kafka[(Kafka)]
+    kafka --> reporting
+    order & catalog & payment & outbox & reporting & reconciliation --- pg[(PostgreSQL)]
+```
+
+Uma aplicação só, dividida por área de negócio. Cada pacote em [`com.cezar.orders`](src/main/java/com/cezar/orders) é uma
+área, e [um teste](src/test/java/com/cezar/orders/ArchitectureTest.java) quebra o build se elas passarem a depender umas das
+outras em círculo. Os motivos desta e de outras escolhas estão em [docs/decisions.md](docs/decisions.md).
+
+Um bom lugar para começar a ler: [`PlaceOrder`](src/main/java/com/cezar/orders/order/PlaceOrder.java), umas 100 linhas.
+
+## Testes
+
+```bash
+./mvnw verify      # precisa do JDK 25 e do Docker rodando
+```
+
+A maioria dos 140 e poucos testes roda contra um PostgreSQL e um Kafka de verdade, porque travas, chaves únicas e offsets
+de consumidor são justamente o que um mock erraria. Os importantes disparam muitas threads ao mesmo tempo e conferem se o
+estoque e o dinheiro continuam batendo. O build falha abaixo de 90% das linhas cobertas, e as regras de alerta têm
+[testes próprios](monitoring/alerts.test.yml).
+
+## Acompanhando o funcionamento
+
+![Requisições, tempos de resposta, o outbox e as conexões com o banco durante o teste de carga](docs/images/monitoring.png)
+
+```bash
+docker compose --profile monitoring up --build
+```
+
+sobe também Prometheus, Alertmanager e Grafana, com um painel em **http://localhost:3000**. Os [alertas](monitoring/alerts.yml)
+vigiam o que passaria despercebido, porque as vendas continuam: eventos que não chegam ao Kafka, ou um relatório de vendas
+que para de se atualizar. Eles se acumulam em http://localhost:9093; para ser avisado, coloque Slack ou e-mail no
+[alertmanager.yml](monitoring/alertmanager.yml).
+
+## Entrega
+
+Para rodar sem os dados de exemplo, defina `JWT_SECRET` e `PAYMENT_WEBHOOK_SECRET`, mais `ADMIN_EMAIL` e `ADMIN_PASSWORD`
+para o primeiro administrador, e não ative o perfil `demo`.
+
+Todo push na `main` [roda os testes, sobe tudo sem Kafka, faz uma compra, repete com o Kafka parado](.github/workflows/ci.yml),
+e só então publica a imagem que testou. [`infra/`](infra) descreve um ambiente AWS em Terraform, publicado por um
+[workflow manual](.github/workflows/deploy.yml) que não guarda chave da AWS e só consegue rodar o script de deploy com um
+SHA de commit. Ele sobe sem os dados e logins de demonstração, a não ser que se peça. É validado na CI, mas nunca foi
+aplicado, porque custa dinheiro.
+
+## O que não faz
+
+- Estornos: as cobranças a estornar são encontradas e listadas, mas devolver o dinheiro é papel do gateway.
+- Confirmar e-mails e limitar requisições: o cadastro é básico de propósito, e um API gateway faria o resto.
+  Um cliente pode ter no máximo dez pedidos não pagos, mas eles podem segurar muitas unidades, e clientes inventados
+  poderiam segurar mais.
+- Vários depósitos: o estoque é um número por produto, e um produto muito disputado vende uma unidade de cada vez.
+
+## Licença
+
+Código: [MIT](LICENSE). Dados de demonstração: [CC BY 4.0](src/main/resources/demo/README.md).

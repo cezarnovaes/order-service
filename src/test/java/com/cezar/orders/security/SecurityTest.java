@@ -36,6 +36,9 @@ class SecurityTest extends IntegrationTest {
 
     @Autowired
     PasswordEncoder passwords;
+
+    @Autowired
+    Accounts accounts;
     @Autowired
     JsonMapper json;
     @Autowired
@@ -174,18 +177,18 @@ class SecurityTest extends IntegrationTest {
 
     @Test
     void a_first_administrator_that_cannot_work_stops_the_application() {
-        assertThatThrownBy(() -> new FirstAdmin("new@example.com", "short", jdbc, passwords).run(null))
+        assertThatThrownBy(() -> new FirstAdmin("new@example.com", "short", accounts, passwords).run(null))
                 .isInstanceOf(IllegalStateException.class);
         String customer = emailOf(newCustomer());
-        assertThatThrownBy(() -> new FirstAdmin(customer, "long enough password", jdbc, passwords).run(null))
+        assertThatThrownBy(() -> new FirstAdmin(customer, "long enough password", accounts, passwords).run(null))
                 .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
     void the_first_administrator_is_created_once() {
         String email = UUID.randomUUID() + "@example.com";
-        new FirstAdmin(email, "first password", jdbc, passwords).run(null);
-        new FirstAdmin(email, "other password", jdbc, passwords).run(null);
+        new FirstAdmin(email, "first password", accounts, passwords).run(null);
+        new FirstAdmin(email, "other password", accounts, passwords).run(null);
         String hash = jdbc.sql("select password_hash from accounts where email = :e and role = 'ADMIN'").param("e", email).query(String.class).single();
         assertThat(passwords.matches("first password", hash)).isTrue();
     }

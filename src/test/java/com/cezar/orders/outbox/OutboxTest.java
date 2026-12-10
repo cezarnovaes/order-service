@@ -21,6 +21,7 @@ import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.kafka.KafkaException;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -28,6 +29,7 @@ import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+@Isolated("The relay takes every pending event in the database, so these tests clear the outbox and must run alone")
 class OutboxTest extends IntegrationTest {
 
     @Autowired
@@ -116,6 +118,20 @@ class OutboxTest extends IntegrationTest {
         assertThat(sent).hasSize(3);
         assertThat(sent.get(1)).contains("stuck-1");
         assertThat(sent.get(2)).contains("stuck-2");
+    }
+
+    @Test
+    void an_event_stamped_with_a_later_time_than_the_next_one_still_goes_first() {
+        UUID order = UUID.randomUUID();
+        append(order, "first");
+        append(order, "second");
+        // What a transaction that began later, but wrote first, leaves behind: next_attempt_at is now(), its start time
+        jdbc.sql("update outbox set next_attempt_at = now() + interval '1 minute' where id = (select min(id) from outbox where aggregate_id = :a)")
+                .param("a", order).update();
+
+        relayRefusing(p -> false).drain();
+        assertThat(sent).hasSize(2);
+        assertThat(sent.get(0)).contains("first");
     }
 
     @Test

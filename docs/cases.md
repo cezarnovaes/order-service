@@ -82,7 +82,8 @@ and a [relay](../src/main/java/com/cezar/orders/outbox/OutboxRelay.java) moves r
   does both later, when Kafka answers.
 - **Duplicates.** Dying between Kafka's confirmation and the commit sends an event again. The consumer stores the ids it
   has handled, in the transaction that uses them.
-- **Poison.** A message that cannot be understood goes to a dead-letter topic. A database outage is retried without limit.
+- **Poison.** A message that cannot be understood goes to a dead-letter topic. Anything else, such as a database outage, is retried without
+  limit rather than skipped, so a stuck consumer shows up as lag; [an alert](../monitoring/alerts.yml) fires when the report has not caught up once in five minutes.
 
 **The cost:** up to half a second of delay, and a database transaction that stays open while Kafka confirms.
 

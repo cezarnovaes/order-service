@@ -20,9 +20,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
 
+@Isolated("The expiry job takes any overdue order in the database, so these tests reschedule other orders and must run alone")
 class OrderExpiryTest extends IntegrationTest {
 
     private static final Caller ADMIN = new Caller(0, true);

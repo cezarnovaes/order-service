@@ -30,8 +30,8 @@ and loads two years of sales from a real shop (36,000 sales, 780,000 order lines
 | Demo logins, password `demo1234` | `ana@example.com` (customer), `admin@example.com` |
 | Database | `localhost:5433`, database, user and password `orders` |
 
-Is a port taken? Create a file named `.env` with, for example, `APP_PORT=8090`. The others are `DB_PORT`, `KAFKA_PORT` and
-`MANAGEMENT_PORT`. To start over with fresh data: `docker compose down -v`.
+Is a port taken? Create a file named `.env` with, for example, `APP_PORT=8090`. The others are `DB_PORT`, `KAFKA_PORT`,
+`MANAGEMENT_PORT`, `PROMETHEUS_PORT`, `ALERTMANAGER_PORT` and `GRAFANA_PORT`. To start over with fresh data: `docker compose down -v`.
 
 ## Six problems and how they are solved
 
@@ -79,7 +79,8 @@ A good place to start reading: [`PlaceOrder`](src/main/java/com/cezar/orders/ord
 
 Most of the 140-odd tests run against a real PostgreSQL and a real Kafka, because locks, unique keys and
 consumer offsets are exactly what a mock would get wrong. The important ones start many threads at once and check that
-the stock and the money still add up.
+the stock and the money still add up. The build fails below 90% of lines covered, and the alert rules have
+[tests of their own](monitoring/alerts.test.yml).
 
 ## Watching it run
 
@@ -89,8 +90,10 @@ the stock and the money still add up.
 docker compose --profile monitoring up --build
 ```
 
-adds Prometheus and Grafana, with a dashboard at **http://localhost:3000** and [alerts](monitoring/alerts.yml) at http://localhost:9090/alerts
-for what would otherwise go unnoticed, such as events that do not reach Kafka.
+adds Prometheus, Alertmanager and Grafana, with a dashboard at **http://localhost:3000**. [Alerts](monitoring/alerts.yml)
+watch for what would otherwise go unnoticed, because sales carry on: events that do not reach Kafka, or a sales report
+that stops catching up. They gather at http://localhost:9093; to be told about them, add Slack or e-mail to
+[alertmanager.yml](monitoring/alertmanager.yml).
 
 ## Delivery
 
@@ -99,8 +102,9 @@ for the first administrator, and leave out the `demo` profile.
 
 Every push to `main` [runs the tests, starts the stack without Kafka, buys something, does it again with Kafka stopped](.github/workflows/ci.yml),
 and only then publishes the image it tested. [`infra/`](infra) describes an AWS environment in Terraform, deployed by a
-[manual workflow](.github/workflows/deploy.yml) that stores no AWS keys. It is
-validated in CI but has never been applied, because it costs money.
+[manual workflow](.github/workflows/deploy.yml) that stores no AWS keys and can only run the deploy script with a
+commit SHA. It starts without the demo data and logins unless asked to. It is validated in CI but has never been
+applied, because it costs money.
 
 ## What it does not do
 
