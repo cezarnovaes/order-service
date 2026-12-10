@@ -70,7 +70,10 @@ public class PlaceOrder {
             var reserved = stock.reserve(productId, quantity);
             items.add(new OrderItem(productId, reserved.sku(), reserved.name(), reserved.price(), quantity));
         });
-        Order order = orders.save(Order.place(orderId, customerId, items, now, properties.paymentWindow()));
+        // Taken again after the reservations, which can wait on hot products: the customer gets the whole payment
+        // window, and the order is not dated earlier than it becomes visible to a reader paging through orders
+        Instant placedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        Order order = orders.save(Order.place(orderId, customerId, items, placedAt, properties.paymentWindow()));
         events.publish("OrderPlaced", order);
         return new Result(order, false);
     }

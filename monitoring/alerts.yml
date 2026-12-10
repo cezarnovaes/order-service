@@ -17,6 +17,12 @@ groups:
         expr: min_over_time(sum(kafka_consumer_fetch_manager_records_lag{topic="orders.events"})[5m:15s]) > 0
         annotations:
           summary: The sales report has not caught up once in five minutes; the consumer is stuck or far too slow
+      # The job runs every 30 seconds, so an order five minutes overdue is one it keeps failing to cancel
+      - alert: OrdersNotExpiring
+        expr: orders_overdue_oldest_seconds > 300
+        for: 1m
+        annotations:
+          summary: An unpaid order is over five minutes past its deadline; its stock stays reserved
       - alert: EventLost
         expr: increase(events_dead_total[1h]) > 0
         annotations:

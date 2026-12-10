@@ -61,6 +61,9 @@ class PaymentController {
         this.json = json;
         this.validator = validator;
         this.metrics = metrics;
+        for (PaymentService.Result result : PaymentService.Result.values()) {
+            metrics.counter("payments.received", "result", result.name()); // at zero, so charts and alerts have a series from the start
+        }
     }
 
     @Operation(summary = "Payment gateway webhook",

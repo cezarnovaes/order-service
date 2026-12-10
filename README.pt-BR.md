@@ -31,6 +31,8 @@ carregados dois anos de vendas de uma loja real (36 mil vendas, 780 mil itens, [
 | Logins de teste, senha `demo1234` | `ana@example.com` (cliente), `admin@example.com` |
 | Banco de dados | `localhost:5433`; banco, usuário e senha `orders` |
 
+`scripts/smoke-test.sh` compra, paga e confere o relatório como um cliente faria (precisa do `curl`; sem `jq`, usa o Docker).
+
 Alguma porta ocupada? Crie um arquivo `.env` com, por exemplo, `APP_PORT=8090`. As outras são `DB_PORT`, `KAFKA_PORT`,
 `MANAGEMENT_PORT`, `PROMETHEUS_PORT`, `ALERTMANAGER_PORT` e `GRAFANA_PORT`. Para recomeçar do zero: `docker compose down -v`.
 
@@ -42,8 +44,8 @@ Alguma porta ocupada? Crie um arquivo `.env` com, por exemplo, `APP_PORT=8090`. 
 | [O cliente clica duas vezes](docs/cases.md#2-the-customer-clicks-twice) | `Idempotency-Key`, garantida por chave primária | 32 cópias simultâneas geram um pedido |
 | [Dinheiro de um pedido morto](docs/cases.md#3-money-for-a-dead-order) | Trava na linha e uma lista de revisão | Testes que forçam cada um a chegar primeiro |
 | [O Kafka caiu](docs/cases.md#4-kafka-is-down) | Outbox transacional | A CI sobe sem Kafka, depois o desliga, e continua vendendo |
-| [O relatório lento](docs/cases.md#5-the-slow-report) | Projeção alimentada por eventos | Vendas reais: **217 ms para 129 ms**; 1 milhão de pedidos gerados: **703 ms para 22 ms** ([por quê](docs/cases.md#5-the-slow-report)) |
-| [O dinheiro bate?](docs/cases.md#6-does-the-money-match) | Um único comando em vez de consultas por linha | 50 mil linhas: **52 s para 1,2 s** |
+| [O relatório lento](docs/cases.md#5-the-slow-report) | Projeção alimentada por eventos | Vendas reais: **185 ms para 103 ms**; 1 milhão de pedidos gerados: **703 ms para 22 ms** ([por quê](docs/cases.md#5-the-slow-report)) |
+| [O dinheiro bate?](docs/cases.md#6-does-the-money-match) | Um único comando em vez de consultas por linha | 50 mil linhas: **39 s para 1,3 s** |
 
 [Como os números foram medidos, e como repetir](docs/benchmarks.md). A parte de que mais gosto é
 [o que o teste de carga encontrou](docs/cases.md#what-the-load-test-found) quando todos os testes já estavam verdes.
@@ -76,7 +78,7 @@ Um bom lugar para começar a ler: [`PlaceOrder`](src/main/java/com/cezar/orders/
 ## Testes
 
 ```bash
-./mvnw verify      # precisa do JDK 25 e do Docker rodando
+./mvnw verify      # precisa do JDK 25 ou mais novo, e do Docker rodando
 ```
 
 A maioria dos 140 e poucos testes roda contra um PostgreSQL e um Kafka de verdade, porque travas, chaves únicas e offsets
@@ -99,8 +101,8 @@ que para de se atualizar. Eles se acumulam em http://localhost:9093; para ser av
 
 ## Entrega
 
-Para rodar sem os dados de exemplo, defina `JWT_SECRET` e `PAYMENT_WEBHOOK_SECRET`, mais `ADMIN_EMAIL` e `ADMIN_PASSWORD`
-para o primeiro administrador, e não ative o perfil `demo`.
+Para rodar sem os dados de exemplo, coloque no `.env` `SPRING_PROFILES_ACTIVE=` (vazio), `JWT_SECRET` e
+`PAYMENT_WEBHOOK_SECRET` (32 caracteres ou mais), mais `ADMIN_EMAIL` e `ADMIN_PASSWORD` para o primeiro administrador.
 
 Todo push na `main` [roda os testes, sobe tudo sem Kafka, faz uma compra, repete com o Kafka parado](.github/workflows/ci.yml),
 e só então publica a imagem que testou. [`infra/`](infra) descreve um ambiente AWS em Terraform, publicado por um
@@ -112,8 +114,8 @@ aplicado, porque custa dinheiro.
 
 - Estornos: as cobranças a estornar são encontradas e listadas, mas devolver o dinheiro é papel do gateway.
 - Confirmar e-mails e limitar requisições: o cadastro é básico de propósito, e um API gateway faria o resto.
-  Um cliente pode ter no máximo dez pedidos não pagos, mas eles podem segurar muitas unidades, e clientes inventados
-  poderiam segurar mais.
+  Um cliente pode ter no máximo dez pedidos não pagos (a demonstração permite mais, para os botões continuarem
+  funcionando), mas eles podem segurar muitas unidades, e clientes inventados poderiam segurar mais.
 - Vários depósitos: o estoque é um número por produto, e um produto muito disputado vende uma unidade de cada vez.
 
 ## Licença

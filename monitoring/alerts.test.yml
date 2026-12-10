@@ -38,6 +38,25 @@ tests:
             exp_annotations:
               summary: An event has waited over a minute. Sales continue, but the report is falling behind
 
+  - name: an order the job cannot cancel alerts; the normal half-minute delay does not
+    interval: 15s
+    input_series:
+      - series: orders_overdue_oldest_seconds{job="order-service"}
+        values: 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30
+      - series: orders_overdue_oldest_seconds{job="order-service-stuck"}
+        values: 0+15x40
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: OrdersNotExpiring
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OrdersNotExpiring
+        exp_alerts:
+          - exp_labels:
+              job: order-service-stuck
+            exp_annotations:
+              summary: An unpaid order is over five minutes past its deadline; its stock stays reserved
+
   - name: an application that stops answering alerts after a minute
     interval: 15s
     input_series:

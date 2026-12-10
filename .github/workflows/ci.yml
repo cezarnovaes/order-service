@@ -88,6 +88,7 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository }}
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
-          docker tag order-service "$IMAGE:${{ github.sha }}"
-          docker tag order-service "$IMAGE:latest"
+          tested=$(docker inspect --format '{{.Image}}' "$(docker compose ps --all --quiet app)")
+          docker tag "$tested" "$IMAGE:${{ github.sha }}"
+          docker tag "$tested" "$IMAGE:latest"
           docker push --all-tags "$IMAGE"

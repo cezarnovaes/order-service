@@ -25,10 +25,12 @@ The stock table compares SQL. For the whole path (HTTP, security, JSON, four tab
 [`load-test.js`](../scripts/load-test.js) makes 50 customers, each with an account, place and pay orders for 30 seconds against the running demo:
 
 ```bash
-docker run --rm -i --network order-service_default -e HOT=true grafana/k6 run - < scripts/load-test.js
+HOT=true docker compose --profile load run --rm k6     # HOT=false spreads the orders over 1,000 products
 ```
 
-It ends by checking that nothing was lost: units out of stock, payments and units in the report must agree. It also measures
+k6, the application, PostgreSQL, Kafka and the monitoring all run on the same PC (Intel i5-12400F, 24 GB), so they
+compete for it; on separate machines the absolute numbers would be higher. The two tables in cases.md come from one
+session. It ends by checking that nothing was lost: units out of stock, payments and units in the report must agree. It also measures
 how long the report takes to catch up. The numbers vary by about 15% from run to run, and are from a warm application: the first run after starting is about three
 times slower, while Java compiles the code.
 

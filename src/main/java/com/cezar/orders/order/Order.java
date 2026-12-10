@@ -14,6 +14,7 @@ import jakarta.persistence.Version;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -75,17 +76,17 @@ public class Order {
 
     void pay(Instant now) {
         become(OrderStatus.PAID);
-        paidAt = now;
+        paidAt = now.truncatedTo(ChronoUnit.MICROS); // as PostgreSQL stores it, so the event and the row agree on the day
     }
 
     void ship(Instant now) {
         become(OrderStatus.SHIPPED);
-        closedAt = now;
+        closedAt = now.truncatedTo(ChronoUnit.MICROS);
     }
 
     void cancel(Instant now) {
         become(OrderStatus.CANCELLED);
-        closedAt = now;
+        closedAt = now.truncatedTo(ChronoUnit.MICROS);
     }
 
     private void become(OrderStatus target) {
