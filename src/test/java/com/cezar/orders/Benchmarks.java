@@ -45,7 +45,11 @@ class Benchmarks {
         config.setPassword(postgres.getPassword());
         config.setMaximumPoolSize(20);
         pool = new HikariDataSource(config);
-        Flyway.configure().dataSource(pool).load().migrate();
+        // Same setting as spring.flyway.postgresql.transactional-lock in application.yml: with the default lock, Flyway holds
+        // a transaction open and V4 (CREATE INDEX CONCURRENTLY) waits for it forever
+        Flyway.configure().dataSource(pool)
+                .configuration(Map.of("flyway.postgresql.transactional.lock", "false"))
+                .load().migrate();
         jdbc = new JdbcTemplate(pool);
         jdbc.update("insert into accounts (email, password_hash, role) values ('bench@example.com', 'x', 'CUSTOMER')");
     }
