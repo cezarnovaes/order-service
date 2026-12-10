@@ -41,10 +41,12 @@ services:
       - "127.0.0.1:${KAFKA_PORT:-9092}:9092"
 
   app:
-    build: .
-    image: order-service
+    build: . # no fixed image name: a second copy of the project, or -p, must not replace this one's image
+    env_file: # JWT_SECRET, PAYMENT_WEBHOOK_SECRET, ADMIN_EMAIL and ADMIN_PASSWORD, to run without the demo
+      - path: .env
+        required: false
     environment:
-      SPRING_PROFILES_ACTIVE: demo
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE-demo} # SPRING_PROFILES_ACTIVE= in .env turns the demo off
       DB_HOST: postgres
       DB_PORT: 5432
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
@@ -67,6 +69,14 @@ services:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
 
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    profiles: [monitoring]
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+
   grafana:
     image: grafana/grafana:12.1.0
     profiles: [monitoring]
@@ -83,6 +93,16 @@ services:
       - ./monitoring/grafana/datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
       - ./monitoring/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
       - ./monitoring/grafana/dashboard.json:/etc/grafana/dashboards/dashboard.json:ro
+
+  # HOT=true docker compose --profile load run --rm k6     (see docs/benchmarks.md)
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: [load]
+    environment:
+      HOT: ${HOT:-false}
+    volumes:
+      - ./scripts/load-test.js:/scripts/load-test.js:ro
+    command: run /scripts/load-test.js
 
 volumes:
   postgres:

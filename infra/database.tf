@@ -5,7 +5,7 @@ ephemeral "random_password" "secret" {
 }
 
 locals {
-  secrets = toset(["DB_PASSWORD", "JWT_SECRET", "PAYMENT_WEBHOOK_SECRET"])
+  secrets = toset(["DB_PASSWORD", "JWT_SECRET", "PAYMENT_WEBHOOK_SECRET", "ADMIN_PASSWORD"])
 }
 
 # "wo" = write-only: Terraform sends the value to AWS but never stores it in its state

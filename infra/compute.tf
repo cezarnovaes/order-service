@@ -9,10 +9,12 @@ resource "aws_instance" "app" {
   vpc_security_group_ids = [aws_security_group.app.id]
   iam_instance_profile   = aws_iam_instance_profile.app.name
   user_data = templatefile("${path.module}/user-data.sh", {
-    name       = local.name
-    region     = var.region
-    repository = var.github_repository
-    db_host    = aws_db_instance.main.address
+    name        = local.name
+    region      = var.region
+    repository  = var.github_repository
+    db_host     = aws_db_instance.main.address
+    admin_email = var.alert_email
+    public_demo = var.public_demo
   })
 
   metadata_options {

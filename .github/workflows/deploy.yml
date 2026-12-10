@@ -6,9 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Image tag, usually a commit SHA from main
+        description: Full commit SHA from main; CI publishes an image for each one. Not "latest", which can change under you
         required: true
-        default: latest
 
 permissions:
   contents: read
@@ -22,7 +21,7 @@ jobs:
     timeout-minutes: 20
     environment: demo
     steps:
-      - uses: aws-actions/configure-aws-credentials@v6
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
@@ -31,9 +30,10 @@ jobs:
           INSTANCE: ${{ vars.AWS_INSTANCE_ID }}
           TAG: ${{ inputs.tag }}
         run: |
-          [[ "$TAG" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Invalid tag"; exit 1; }
-          command=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
-            --parameters "commands=[\"/opt/order-service/deploy.sh $TAG\"]" --query Command.CommandId --output text)
+          [[ "$TAG" =~ ^[0-9a-f]{40}$ ]] || { echo "The tag must be a full commit SHA"; exit 1; }
+          # A document that can only run deploy.sh with a SHA, not any shell command (AWS checks the pattern again)
+          command=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name order-service-deploy \
+            --parameters "tag=$TAG" --query Command.CommandId --output text)
           for _ in $(seq 80); do
             sleep 10
             status=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$INSTANCE" --query Status --output text)

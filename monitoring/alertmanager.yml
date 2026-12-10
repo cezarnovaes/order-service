@@ -1,0 +1,19 @@
+# Prometheus decides that something is wrong; Alertmanager decides who hears about it, groups repeats and
+# lets you silence an alert during maintenance. Locally the alerts wait at http://localhost:9093.
+# To be notified for real, give the receiver one of the integrations below and restart the container.
+route:
+  receiver: team
+  group_by: [alertname]
+  group_wait: 30s
+  repeat_interval: 4h
+receivers:
+  - name: team
+    # slack_configs:
+    #   - api_url_file: /etc/alertmanager/slack-webhook-url
+    #     channel: "#orders-alerts"
+    # email_configs:
+    #   - to: oncall@example.com
+    #     from: alerts@example.com
+    #     smarthost: smtp.example.com:587
+    #     auth_username: alerts@example.com
+    #     auth_password_file: /etc/alertmanager/smtp-password

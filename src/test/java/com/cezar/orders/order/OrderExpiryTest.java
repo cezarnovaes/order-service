@@ -13,16 +13,19 @@ import jakarta.persistence.EntityManager;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Set;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
 
+@Isolated("The expiry job takes any overdue order in the database, so these tests reschedule other orders and must run alone")
 class OrderExpiryTest extends IntegrationTest {
 
     private static final Caller ADMIN = new Caller(0, true);
@@ -124,29 +127,66 @@ class OrderExpiryTest extends IntegrationTest {
         return new PaymentEvent("evt_" + id, "ch_" + id, order.getId(), order.getTotal(), Instant.now());
     }
 
-    /** The two tests above, without choreography: whoever wins, the books must balance. */
-    @RepeatedTest(5)
+    /**
+     * The two tests above, without choreography: whoever wins, the books must balance. Left alone the job always won,
+     * so the side that starts a few milliseconds late alternates, and both outcomes must show up.
+     */
+    @Test
     void payment_racing_expiry_never_loses_money_or_stock() throws Exception {
-        long product = newProduct("10.00", 1);
-        Order order = orderOf(product);
-        clock.advance(Duration.ofMinutes(31));
+        Set<PaymentService.Result> outcomes = EnumSet.noneOf(PaymentService.Result.class);
+        for (int round = 0; round < 10; round++) {
+            long product = newProduct("10.00", 1);
+            Order order = orderOf(product);
+            clock.advance(Duration.ofMinutes(31));
+            long payLate = round % 2 == 0 ? 50 : 0;
+            long expireLate = round % 2 == 0 ? 0 : 50;
 
-        Callable<PaymentService.Result> pay = () ->
-                payments.record(chargeFor(order));
-        Callable<PaymentService.Result> expire = () -> {
-            job.run();
-            return null;
-        };
-        var attempts = race(List.of(pay, expire));
+            Callable<PaymentService.Result> pay = () -> {
+                Thread.sleep(payLate);
+                return payments.record(chargeFor(order));
+            };
+            Callable<PaymentService.Result> expire = () -> {
+                Thread.sleep(expireLate);
+                job.run();
+                return null;
+            };
+            var attempts = race(List.of(pay, expire));
 
-        assertThat(attempts).allMatch(Attempt::succeeded);
-        if (attempts.getFirst().value() == PaymentService.Result.APPLIED) {
-            assertThat(statusOf(order)).isEqualTo(PAID);
-            assertThat(stockOf(product)).isZero();
-        } else {
-            assertThat(attempts.getFirst().value()).isEqualTo(PaymentService.Result.REVIEW);
-            assertThat(statusOf(order)).isEqualTo(CANCELLED);
-            assertThat(stockOf(product)).isEqualTo(1);
+            assertThat(attempts).allMatch(Attempt::succeeded);
+            PaymentService.Result outcome = attempts.getFirst().value();
+            outcomes.add(outcome);
+            if (outcome == PaymentService.Result.APPLIED) {
+                assertThat(statusOf(order)).isEqualTo(PAID);
+                assertThat(stockOf(product)).isZero();
+            } else {
+                assertThat(outcome).isEqualTo(PaymentService.Result.REVIEW);
+                assertThat(statusOf(order)).isEqualTo(CANCELLED);
+                assertThat(stockOf(product)).isEqualTo(1);
+            }
         }
+        assertThat(outcomes).containsExactlyInAnyOrder(PaymentService.Result.APPLIED, PaymentService.Result.REVIEW);
+    }
+
+    @Test
+    void an_order_that_cannot_be_cancelled_does_not_hold_up_the_others() {
+        long broken = newProduct("10.00", 1);
+        long healthy = newProduct("10.00", 1);
+        Order stuck = orderOf(broken);
+        clock.advance(Duration.ofSeconds(1)); // the stuck order is the oldest, so it comes first
+        Order other = orderOf(healthy);
+        clock.advance(Duration.ofMinutes(31));
+        // Giving the unit back now overflows the column: one order whose cancellation keeps failing
+        jdbc.sql("update products set stock = 2147483647 where id = :id").param("id", broken).update();
+
+        job.run();
+        assertThat(statusOf(other)).isEqualTo(CANCELLED);
+        assertThat(stockOf(healthy)).isEqualTo(1);
+        assertThat(statusOf(stuck)).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        assertThat(job.oldestOverdueSeconds()).isGreaterThan(60); // what the OrdersNotExpiring alert watches
+
+        jdbc.sql("update products set stock = 0 where id = :id").param("id", broken).update();
+        job.run();
+        assertThat(statusOf(stuck)).isEqualTo(CANCELLED);
+        assertThat(job.oldestOverdueSeconds()).isZero();
     }
 }

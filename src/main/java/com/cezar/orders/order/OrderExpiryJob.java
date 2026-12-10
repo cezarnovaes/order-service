@@ -1,5 +1,12 @@
 package com.cezar.orders.order;
 
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -14,21 +21,46 @@ public class OrderExpiryJob {
 
     private final OrderLifecycle lifecycle;
     private final JdbcClient jdbc;
+    private final Clock clock;
 
-    OrderExpiryJob(OrderLifecycle lifecycle, JdbcClient jdbc) {
+    OrderExpiryJob(OrderLifecycle lifecycle, JdbcClient jdbc, Clock clock, MeterRegistry metrics) {
         this.lifecycle = lifecycle;
         this.jdbc = jdbc;
+        this.clock = clock;
+        Gauge.builder("orders.overdue.oldest.seconds", this, OrderExpiryJob::oldestOverdueSeconds)
+                .description("How long the oldest unpaid order has been past its deadline. The job runs every 30 s; alert on minutes.")
+                .register(metrics);
     }
 
     @Scheduled(fixedDelayString = "${app.order.expiry-interval}")
     public void run() {
         int expired = 0;
-        while (lifecycle.expireNext()) {
-            expired++;
+        Set<UUID> failed = new HashSet<>();
+        while (true) {
+            try {
+                if (!lifecycle.expireNext(failed)) {
+                    break;
+                }
+                expired++;
+            } catch (OrderLifecycle.ExpiryFailure e) {
+                // Skipped for the rest of this run, tried again in the next; the gauge shows it is stuck
+                failed.add(e.orderId());
+                log.error("Could not expire order {}; the other orders go on", e.orderId(), e.getCause());
+            }
         }
         if (expired > 0) {
             log.info("Cancelled {} unpaid order(s) and returned their stock", expired);
         }
+    }
+
+    /** Served by orders_unpaid_idx: the oldest deadline is the first entry of the index. */
+    double oldestOverdueSeconds() {
+        return jdbc.sql("""
+                        select coalesce(extract(epoch from :now - min(expires_at)), 0) from orders
+                        where status = 'PENDING_PAYMENT' and expires_at <= :now""")
+                .param("now", Timestamp.from(clock.instant()))
+                .query(Double.class)
+                .single();
     }
 
     /** No client retries a checkout a month later. */

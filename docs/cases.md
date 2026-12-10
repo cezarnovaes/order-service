@@ -35,8 +35,8 @@ one PC, 50 customers who order and pay get through:
 
 | | Orders per second | p95 of an order | p95 of people just browsing |
 |---|---|---|---|
-| Buying 1,000 different products | 1,344 | 36 ms | 48 ms |
-| All buying the same product | 457 | 146 ms | 44 ms |
+| Buying 1,000 different products | 1,095 | 47 ms | 65 ms |
+| All buying the same product | 429 | 158 ms | 55 ms |
 
 That is the right trade for almost any shop; a ticket sale for a stadium would need the stock split over several rows.
 
@@ -82,7 +82,8 @@ and a [relay](../src/main/java/com/cezar/orders/outbox/OutboxRelay.java) moves r
   does both later, when Kafka answers.
 - **Duplicates.** Dying between Kafka's confirmation and the commit sends an event again. The consumer stores the ids it
   has handled, in the transaction that uses them.
-- **Poison.** A message that cannot be understood goes to a dead-letter topic. A database outage is retried without limit.
+- **Poison.** A message that cannot be understood goes to a dead-letter topic. Anything else, such as a database outage, is retried without
+  limit rather than skipped, so a stuck consumer shows up as lag; [an alert](../monitoring/alerts.yml) fires when the report has not caught up once in five minutes.
 
 **The cost:** up to half a second of delay, and a database transaction that stays open while Kafka confirms.
 
@@ -101,8 +102,8 @@ All the tests were green, and then the load test left the report minutes behind.
 
 | 30 seconds of orders for one product, each one paid | Orders | Report complete after the last one |
 |---|---|---|
-| Confirming every message, one thread | 8,416 | 102 s |
-| **Now** | 9,314 | **5 s** |
+| Confirming every message, one thread | 13,116 | 155 s |
+| **Now** | 12,882 | **8 s** |
 
 At the end, the units missing from the stock, the payments applied and the units in the report are the same number.
 [Run it yourself](benchmarks.md#load-on-the-real-api).
@@ -118,13 +119,13 @@ Best sellers of the year, from 1 million orders and 2 million lines:
 | **Reading the projection** | **4 ms** | **22 ms** |
 
 That is a shop that sells 200 products again and again: the projection shrinks 27 order lines into one row. The demo's real
-shop has 5,000 products, and most sell a few times a day, so there are only 1.7 lines per row. There the whole report
+shop has about 4,600 products, and most sell a few times a day, so there are only 1.7 lines per row. There the whole report
 endpoint gains much less:
 
 | Real sales, whole report | 30 days | 365 days |
 |---|---|---|
-| Aggregating the orders | 114 ms | 217 ms |
-| **The report endpoint** | **42 ms** | **129 ms** |
+| Aggregating the orders | 101 ms | 185 ms |
+| **The report endpoint** | **35 ms** | **103 ms** |
 
 So a projection is worth its complexity when many sales share a row. Measure before building one.
 
@@ -152,11 +153,11 @@ a table and lets the database compare both sides in one statement.
 
 | A file of 50,000 lines, after 600,000 earlier ones | |
 |---|---|
-| Queries per line | 52 s |
+| Queries per line | 39 s |
 | Two queries and a hash map, storing nothing | 0.2 s |
-| **The endpoint: check, store, compare, store the result** | **1.2 s** |
+| **The endpoint: check, store, compare, store the result** | **1.3 s** |
 
-Nearly all of the 52 seconds are trips to the database. The hash map shows that the comparison is cheap wherever it is
+Nearly all of the 39 seconds are trips to the database. The hash map shows that the comparison is cheap wherever it is
 done, as long as it is done once; what the endpoint spends its time on is storing the file, because tomorrow's file has
 to be compared with it. (An earlier version took 2.3 s: an `exists` inside a `case` was again one lookup per line, only
 hidden inside the database.)
@@ -165,4 +166,7 @@ The subtle part is midnight. A charge made at 23:59 may be settled in the next d
 reports it twice: missing today, unknown tomorrow. So a line is looked up among all payments, and a payment is missing only
 if no other day's file has it either. A corrected file replaces the one before it, so nothing it took back counts any more.
 
-**The cost:** if tomorrow's file has not arrived yet, the charge is listed as missing until today's file is loaded again.
+Until tomorrow's file arrives, the charge is rightly listed as missing. When it arrives, every other day that shares a
+charge with it is compared again, so yesterday's answer clears by itself, and a charge settled twice shows on both days.
+
+**The cost:** that second look is part of the endpoint's time above, a few hundred milliseconds for a large file.

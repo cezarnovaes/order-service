@@ -38,6 +38,23 @@ The service both issues and checks its tokens, so HS256 is enough. **Reconsider 
 then RS256 and an identity provider. Checking its tokens would be configuration; the real work is matching its users to our
 accounts, because today the token carries our account id.
 
+### SQL stays out of controllers
+A controller turns HTTP into a call and the result into JSON. Queries live in a repository or a service, where they can be
+found, reused and tested, and [a test](../src/test/java/com/cezar/orders/ArchitectureTest.java) fails the build if a
+controller reaches for `JdbcClient` or the `EntityManager`. The demo page is the one exception, and nothing depends on it.
+
+### Unique constraints decide, not checks beforehand
+"Does this SKU exist? No? Insert it" lets two requests both see "no". The insert itself is the check: sign-up uses
+`on conflict do nothing`, products translate the unique violation into `DUPLICATE_SKU`, and the race is tested.
+
+### Indexes for the cleanups: BRIN, built concurrently
+The nightly deletes find old rows by time. Those tables only grow at the end, in time order, so a BRIN index, which
+stores the time range of each block of rows, does the job in a few kilobytes and costs inserts almost nothing: for a
+million rows, 24 kB against 21 MB for a B-tree, and the delete still uses it. It is built with `CONCURRENTLY`, which
+does not block writes, so the migration is safe on a large live table. The indexes of the third migration were not: they
+went in while those tables were still empty. **Reconsider when** rows stop arriving in time order, as after a bulk
+import of old data; then a B-tree.
+
 ### Real databases in tests
 H2 has neither `SKIP LOCKED` behaviour nor partial indexes nor advisory locks like PostgreSQL's, so a green test there
 proves little. Containers cost about 30 seconds per build.
@@ -47,3 +64,9 @@ About 35 dollars a month instead of several hundred, for a demonstration that to
 reach it, the database has no public address, and there is no SSH. Two gaps a real shop would close: CloudFront talks to
 the instance over HTTP, and everything stops if the instance does. A third: "only CloudFront" means anyone's CloudFront,
 until the application checks a secret header.
+
+### Deploying: a commit SHA, through a document that can do nothing else
+The workflow could send any shell command with `AWS-RunShellScript`, so whoever controls it would be root on the instance and
+could read every secret. It may only run a Systems Manager document that calls the deploy script with a value matching a
+commit SHA, checked by AWS as well. `latest` is not accepted, because it can point to a different image tomorrow, and the
+actions in the workflows are pinned to commit SHAs for the same reason.

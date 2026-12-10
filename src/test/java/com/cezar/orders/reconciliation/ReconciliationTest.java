@@ -91,6 +91,28 @@ class ReconciliationTest extends IntegrationTest {
     }
 
     @Test
+    void the_next_days_file_clears_a_charge_its_own_day_had_reported_missing() {
+        payment("late", "10.00", "APPLIED", to.minusSeconds(60));
+        var monday = service.reconcile(from, to, file());
+        assertThat(monday.discrepancies()).extracting(Discrepancy::kind).containsExactly(Kind.MISSING_IN_SETTLEMENT);
+
+        service.reconcile(to, to.plus(Duration.ofDays(1)), file("late,10.00"));
+        assertThat(service.get(monday.id(), 0).discrepancies()).isEmpty();
+    }
+
+    @Test
+    void a_charge_settled_on_two_days_is_reported_on_both() {
+        payment("twice", "10.00", "APPLIED", from);
+        var first = service.reconcile(from, to, file("twice,10.00"));
+        service.reconcile(to, to.plus(Duration.ofDays(1)), file("twice,10.00"));
+        assertThat(service.get(first.id(), 0).discrepancies()).extracting(Discrepancy::kind).containsExactly(Kind.SETTLED_TWICE);
+
+        // the second file is corrected: the first day is clean again
+        service.reconcile(to, to.plus(Duration.ofDays(1)), file());
+        assertThat(service.get(first.id(), 0).discrepancies()).isEmpty();
+    }
+
+    @Test
     void a_charge_settled_on_two_days_is_noticed_but_a_corrected_file_is_not_mistaken_for_one() {
         payment("twice", "10.00", "APPLIED", from);
         service.reconcile(from, to, file("twice,9.00"));

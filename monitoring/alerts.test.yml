@@ -1,0 +1,73 @@
+# Unit tests for the alert rules: promtool test rules monitoring/alerts.test.yml (CI runs it)
+rule_files: [alerts.yml]
+evaluation_interval: 15s
+tests:
+  - name: a busy consumer that keeps catching up is fine; one that never catches up is not
+    interval: 15s
+    input_series:
+      # busy: lag comes and goes
+      - series: kafka_consumer_fetch_manager_records_lag{topic="orders.events",partition="0"}
+        values: 0 40 0 25 0 60 0 10 0 30 0 50 0 20 0 40 0 25 0 60 0 10 0 30 0 50
+      # stuck from minute 1: lag only grows
+      - series: kafka_consumer_fetch_manager_records_lag{topic="orders.events",partition="1"}
+        values: 0 0 0 0 5+5x40
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ReportStalled
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: ReportStalled
+        exp_alerts:
+          - exp_annotations:
+              summary: The sales report has not caught up once in five minutes; the consumer is stuck or far too slow
+
+  - name: an event stuck in the outbox for over a minute alerts after one more minute
+    interval: 15s
+    input_series:
+      - series: outbox_oldest_unpublished_seconds{job="order-service"}
+        values: 0+15x12
+    alert_rule_test:
+      - eval_time: 1m30s
+        alertname: EventsNotReachingKafka
+        exp_alerts: []
+      - eval_time: 2m30s
+        alertname: EventsNotReachingKafka
+        exp_alerts:
+          - exp_labels:
+              job: order-service
+            exp_annotations:
+              summary: An event has waited over a minute. Sales continue, but the report is falling behind
+
+  - name: an order the job cannot cancel alerts; the normal half-minute delay does not
+    interval: 15s
+    input_series:
+      - series: orders_overdue_oldest_seconds{job="order-service"}
+        values: 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30 0 15 30
+      - series: orders_overdue_oldest_seconds{job="order-service-stuck"}
+        values: 0+15x40
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: OrdersNotExpiring
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OrdersNotExpiring
+        exp_alerts:
+          - exp_labels:
+              job: order-service-stuck
+            exp_annotations:
+              summary: An unpaid order is over five minutes past its deadline; its stock stays reserved
+
+  - name: an application that stops answering alerts after a minute
+    interval: 15s
+    input_series:
+      - series: up{job="order-service",instance="app:9081"}
+        values: 1 1 1 0x8
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ApplicationDown
+        exp_alerts:
+          - exp_labels:
+              job: order-service
+              instance: app:9081
+            exp_annotations:
+              summary: The application does not answer

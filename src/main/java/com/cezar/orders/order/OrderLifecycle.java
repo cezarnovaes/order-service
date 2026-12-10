@@ -7,7 +7,9 @@ import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -56,8 +58,15 @@ public class OrderLifecycle {
     }
 
     public Order cancel(UUID orderId, Caller caller) {
+        // Checked before locking, so that someone else's request cannot hold this order's row even for a moment.
+        // Plain SQL, not the entity: loading it now would leave a copy in Hibernate's cache that the locking read
+        // below would not refresh
+        long owner = jdbc.sql("select customer_id from orders where id = :id").param("id", orderId).query(Long.class)
+                .optional().orElseThrow(() -> DomainException.notFound("Order"));
+        if (!caller.admin() && owner != caller.accountId()) {
+            throw DomainException.notFound("Order");
+        }
         Order order = locked(orderId);
-        requireAccess(order, caller);
         cancelAndRestock(order);
         return order;
     }
@@ -76,22 +85,47 @@ public class OrderLifecycle {
         return order;
     }
 
+    /** An overdue order that could not be cancelled. Its transaction is rolled back; the caller moves on. */
+    public static class ExpiryFailure extends RuntimeException {
+
+        private final UUID orderId;
+
+        ExpiryFailure(UUID orderId, RuntimeException cause) {
+            super("Could not expire order " + orderId, cause);
+            this.orderId = orderId;
+        }
+
+        public UUID orderId() {
+            return orderId;
+        }
+    }
+
     /**
      * Cancels one unpaid order past its deadline. SKIP LOCKED lets several instances share the work, and
      * steps around an order whose payment is being applied right now.
      *
+     * @param skip orders that already failed in this run, so that one broken order cannot stop all the others
      * @return false when there is nothing left to expire
+     * @throws ExpiryFailure naming the order, when that one order cannot be cancelled
      */
-    public boolean expireNext() {
+    public boolean expireNext(Set<UUID> skip) {
         Optional<UUID> due = jdbc.sql("""
                         select id from orders
-                        where status = 'PENDING_PAYMENT' and expires_at <= :now
+                        where status = 'PENDING_PAYMENT' and expires_at <= :now and id <> all(cast(:skip as uuid[]))
                         order by expires_at limit 1
                         for update skip locked""")
                 .param("now", Timestamp.from(clock.instant()))
+                .param("skip", skip.stream().map(UUID::toString).collect(Collectors.joining(",", "{", "}")))
                 .query(UUID.class)
                 .optional();
-        due.map(this::locked).ifPresent(this::cancelAndRestock);
+        due.ifPresent(id -> {
+            try {
+                cancelAndRestock(locked(id));
+                orders.flush(); // a failure at commit would escape the catch and lose the order's id
+            } catch (RuntimeException e) {
+                throw new ExpiryFailure(id, e);
+            }
+        });
         return due.isPresent();
     }
 

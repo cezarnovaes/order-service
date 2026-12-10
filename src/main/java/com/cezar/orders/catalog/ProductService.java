@@ -2,6 +2,8 @@ package com.cezar.orders.catalog;
 
 import com.cezar.orders.shared.DomainException;
 import java.math.BigDecimal;
+import java.sql.SQLException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -36,12 +38,21 @@ class ProductService {
         return products.findById(id).orElseThrow(() -> DomainException.notFound("Product"));
     }
 
+    /**
+     * The unique constraint decides, not a check beforehand: two admins creating the same SKU at the same moment would
+     * both pass a check, and the loser would get a vague error instead of this one.
+     */
     @Transactional
     Product create(Product product) {
-        if (products.existsBySku(product.getSku())) {
-            throw new DomainException(HttpStatus.CONFLICT, "DUPLICATE_SKU", "SKU already in use");
+        try {
+            return products.saveAndFlush(product);
+        } catch (DataIntegrityViolationException e) {
+            if (e.getMostSpecificCause() instanceof SQLException sql && "23505".equals(sql.getSQLState())
+                    && String.valueOf(sql.getMessage()).contains("products_sku_key")) {
+                throw new DomainException(HttpStatus.CONFLICT, "DUPLICATE_SKU", "SKU already in use");
+            }
+            throw e;
         }
-        return products.save(product);
     }
 
     @Transactional

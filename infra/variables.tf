@@ -4,8 +4,14 @@ variable "region" {
 }
 
 variable "alert_email" {
-  description = "Receives the budget alert"
+  description = "Receives the budget alert, and is the administrator's login. Its password is the SSM parameter /order-service/ADMIN_PASSWORD"
   type        = string
+}
+
+variable "public_demo" {
+  description = "true starts the demo profile: sample data, plus logins and a payment signer anyone can use. Never for real customers"
+  type        = bool
+  default     = false
 }
 
 variable "monthly_budget_usd" {

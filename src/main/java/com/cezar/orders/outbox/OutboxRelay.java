@@ -107,13 +107,17 @@ public class OutboxRelay {
     }
 
     /**
+     * A new event (attempts = 0) is always due. Its next_attempt_at is now() of the transaction that wrote it, which is
+     * when that transaction began, not when it committed: an earlier event can carry a later time than the next one,
+     * and a filter on that time alone would publish the second first.
+     * <p>
      * Kept free of per-row subqueries on purpose. This table is nearly always empty, so PostgreSQL plans for no rows;
      * asking for "the oldest of each order" in SQL made it compare every event with every other under sudden load.
      */
     private List<Pending> oldestEvents() {
         return jdbc.sql("""
                         select id, aggregate_id, payload from outbox
-                        where published_at is null and next_attempt_at <= now()
+                        where published_at is null and (attempts = 0 or next_attempt_at <= now())
                           and aggregate_id not in (select aggregate_id from outbox
                                                    where published_at is null and attempts > 0 and next_attempt_at > now())
                         order by id limit :size""")

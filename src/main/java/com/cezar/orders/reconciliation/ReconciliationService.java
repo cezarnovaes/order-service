@@ -6,6 +6,8 @@ import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -78,13 +80,41 @@ class ReconciliationService {
                 .param("count", lines.size())
                 .query(Upload.class)
                 .single();
-        jdbc.sql("delete from settlement_discrepancies where run_id = :run").param("run", upload.id()).update();
+        // A file can change another day's answer: Tuesday's file settles Monday's 23:59 charge, or repeats one of its lines.
+        // So the other days that share a charge with this file, before and after the change, are compared again too.
+        Set<Long> others = new TreeSet<>();
         if (upload.changed()) {
+            others.addAll(daysSharingCharges(upload.id(), from, to));
             jdbc.sql("delete from settlement_lines where run_id = :run").param("run", upload.id()).update();
             load(upload.id(), lines);
         }
+        others.addAll(daysSharingCharges(upload.id(), from, to));
         compare(upload.id());
+        others.forEach(this::compare);
         return get(upload.id(), 0);
+    }
+
+    /**
+     * Runs of other periods that settle one of this run's charges, or during which one of them was made. The period is
+     * passed as constants rather than joined, which keeps PostgreSQL from misjudging how many rows each side has.
+     */
+    private List<Long> daysSharingCharges(long runId, Instant from, Instant to) {
+        return jdbc.sql("""
+                        with mine as (select gateway_reference from settlement_lines where run_id = :run)
+                        select s.run_id from mine
+                        join settlement_lines s using (gateway_reference)
+                        join settlement_runs r on r.id = s.run_id
+                        where s.run_id <> :run and (r.period_to <= :from or r.period_from >= :to)
+                        union
+                        select r.id from mine
+                        join payments p using (gateway_reference)
+                        join settlement_runs r on p.occurred_at >= r.period_from and p.occurred_at < r.period_to
+                        where (p.occurred_at < :from or p.occurred_at >= :to) and (r.period_to <= :from or r.period_from >= :to)""")
+                .param("run", runId)
+                .param("from", Timestamp.from(from))
+                .param("to", Timestamp.from(to))
+                .query(Long.class)
+                .list();
     }
 
     /** Several queries, one moment: a corrected file arriving in between must not mix into the answer. */
@@ -123,6 +153,7 @@ class ReconciliationService {
      * Only files of separate periods are looked at: a weekly file naturally repeats the daily ones.
      */
     private void compare(long runId) {
+        jdbc.sql("delete from settlement_discrepancies where run_id = :run").param("run", runId).update();
         jdbc.sql("""
                         insert into settlement_discrepancies
                             (run_id, gateway_reference, order_id, kind, recorded_amount, settled_amount)

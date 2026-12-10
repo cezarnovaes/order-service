@@ -8,9 +8,7 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -23,11 +21,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/accounts")
 class AccountController {
 
-    private final JdbcClient jdbc;
+    private final Accounts accounts;
     private final PasswordEncoder passwords;
 
-    AccountController(JdbcClient jdbc, PasswordEncoder passwords) {
-        this.jdbc = jdbc;
+    AccountController(Accounts accounts, PasswordEncoder passwords) {
+        this.accounts = accounts;
         this.passwords = passwords;
     }
 
@@ -47,13 +45,7 @@ class AccountController {
         if (body.password().getBytes(StandardCharsets.UTF_8).length > 72) { // @Size counts characters, and "é" is two bytes
             throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "The password is too long");
         }
-        int created = jdbc.sql("""
-                        insert into accounts (email, password_hash, role) values (:email, :hash, 'CUSTOMER')
-                        on conflict do nothing""")
-                .param("email", body.email().toLowerCase(Locale.ROOT))
-                .param("hash", passwords.encode(body.password()))
-                .update();
-        if (created == 0) {
+        if (!accounts.create(body.email(), passwords.encode(body.password()), "CUSTOMER")) {
             throw new DomainException(HttpStatus.CONFLICT, "EMAIL_TAKEN", "There is already an account with this e-mail");
         }
     }

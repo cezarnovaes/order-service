@@ -1,5 +1,5 @@
 // 50 customers, each with an account, buying and paying, and 5 people just browsing, on the running demo. docker compose up, then
-//   docker run --rm -i --network order-service_default -e HOT=true grafana/k6 run - < scripts/load-test.js
+//   HOT=true docker compose --profile load run --rm k6
 // HOT=true: everybody wants the same product. HOT=false: they spread over 1,000 products.
 import http from 'k6/http';
 import { check, sleep } from 'k6';

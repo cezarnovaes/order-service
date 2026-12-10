@@ -168,11 +168,23 @@ experiment('reconcile', async section => {
     MISSING_PAYMENT: 'Settled, but we have no record of it',
     MISSING_IN_SETTLEMENT: 'Paid, but the gateway did not settle it',
     AMOUNT_MISMATCH: 'The amounts differ',
-    REFUND_DUE: 'Settled, but the order could not take it',
+    REFUND_DUE: 'Refund due: the order could not take the money',
     SETTLED_TWICE: 'Settled on two different days',
   };
+  // A refund is only clear with its reason: the payment review list has it
+  const review = run.discrepancies.some(d => d.kind === 'REFUND_DUE') ? await must('/payments/review', { as: 'admin' }) : [];
+  const why = {
+    ORDER_CANCELLED: 'the order had been cancelled',
+    ALREADY_PAID: 'the order was already paid',
+    AMOUNT_MISMATCH: 'the amount was wrong',
+    UNKNOWN_ORDER: 'there is no such order',
+  };
+  const label = d => {
+    const reason = d.kind === 'REFUND_DUE' && review.find(p => p.orderId === d.orderId)?.reason;
+    return reason ? `Refund due: ${why[reason] ?? reason}` : names[d.kind];
+  };
   fill(section, run.discrepancies.slice(0, 8).map(d => [
-    names[d.kind],
+    label(d),
     d.recordedAmount === null ? '' : money.format(d.recordedAmount),
     d.settledAmount === null ? '' : money.format(d.settledAmount),
   ]));

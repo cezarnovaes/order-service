@@ -30,8 +30,10 @@ and loads two years of sales from a real shop (36,000 sales, 780,000 order lines
 | Demo logins, password `demo1234` | `ana@example.com` (customer), `admin@example.com` |
 | Database | `localhost:5433`, database, user and password `orders` |
 
-Is a port taken? Create a file named `.env` with, for example, `APP_PORT=8090`. The others are `DB_PORT`, `KAFKA_PORT` and
-`MANAGEMENT_PORT`. To start over with fresh data: `docker compose down -v`.
+`scripts/smoke-test.sh` buys, pays and checks the report the way a client would (it needs `curl`, and uses Docker if `jq` is missing).
+
+Is a port taken? Create a file named `.env` with, for example, `APP_PORT=8090`. The others are `DB_PORT`, `KAFKA_PORT`,
+`MANAGEMENT_PORT`, `PROMETHEUS_PORT`, `ALERTMANAGER_PORT` and `GRAFANA_PORT`. To start over with fresh data: `docker compose down -v`.
 
 ## Six problems and how they are solved
 
@@ -41,8 +43,8 @@ Is a port taken? Create a file named `.env` with, for example, `APP_PORT=8090`. 
 | [The customer clicks twice](docs/cases.md#2-the-customer-clicks-twice) | `Idempotency-Key`, enforced by a primary key | 32 simultaneous copies of a request create one order |
 | [Money for a dead order](docs/cases.md#3-money-for-a-dead-order) | Row lock, plus a review list for what cannot be applied | Tests that force each one to arrive first |
 | [Kafka is down](docs/cases.md#4-kafka-is-down) | Transactional outbox | CI starts without Kafka, then stops it, and keeps selling |
-| [The slow report](docs/cases.md#5-the-slow-report) | A projection fed by events | Real sales: **217 ms to 129 ms**; 1 million generated orders: **703 ms to 22 ms** ([why](docs/cases.md#5-the-slow-report)) |
-| [Does the money match?](docs/cases.md#6-does-the-money-match) | One statement instead of queries per line | 50,000 lines: **52 s to 1.2 s** |
+| [The slow report](docs/cases.md#5-the-slow-report) | A projection fed by events | Real sales: **185 ms to 103 ms**; 1 million generated orders: **703 ms to 22 ms** ([why](docs/cases.md#5-the-slow-report)) |
+| [Does the money match?](docs/cases.md#6-does-the-money-match) | One statement instead of queries per line | 50,000 lines: **39 s to 1.3 s** |
 
 [How the numbers were measured, and how to repeat it](docs/benchmarks.md). My favourite part is
 [what the load test found](docs/cases.md#what-the-load-test-found) when every test was already green.
@@ -74,12 +76,13 @@ A good place to start reading: [`PlaceOrder`](src/main/java/com/cezar/orders/ord
 ## Tests
 
 ```bash
-./mvnw verify      # needs JDK 25 and a running Docker
+./mvnw verify      # needs JDK 25 or newer, and a running Docker
 ```
 
 Most of the 140-odd tests run against a real PostgreSQL and a real Kafka, because locks, unique keys and
 consumer offsets are exactly what a mock would get wrong. The important ones start many threads at once and check that
-the stock and the money still add up.
+the stock and the money still add up. The build fails below 90% of lines covered, and the alert rules have
+[tests of their own](monitoring/alerts.test.yml).
 
 ## Watching it run
 
@@ -89,24 +92,28 @@ the stock and the money still add up.
 docker compose --profile monitoring up --build
 ```
 
-adds Prometheus and Grafana, with a dashboard at **http://localhost:3000** and [alerts](monitoring/alerts.yml) at http://localhost:9090/alerts
-for what would otherwise go unnoticed, such as events that do not reach Kafka.
+adds Prometheus, Alertmanager and Grafana, with a dashboard at **http://localhost:3000**. [Alerts](monitoring/alerts.yml)
+watch for what would otherwise go unnoticed, because sales carry on: events that do not reach Kafka, or a sales report
+that stops catching up. They gather at http://localhost:9093; to be told about them, add Slack or e-mail to
+[alertmanager.yml](monitoring/alertmanager.yml).
 
 ## Delivery
 
-To run it without the sample data, set `JWT_SECRET` and `PAYMENT_WEBHOOK_SECRET`, plus `ADMIN_EMAIL` and `ADMIN_PASSWORD`
-for the first administrator, and leave out the `demo` profile.
+To run it without the sample data, put `SPRING_PROFILES_ACTIVE=` (empty), `JWT_SECRET` and `PAYMENT_WEBHOOK_SECRET` (32
+characters or more), plus `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the first administrator, in `.env`.
 
 Every push to `main` [runs the tests, starts the stack without Kafka, buys something, does it again with Kafka stopped](.github/workflows/ci.yml),
 and only then publishes the image it tested. [`infra/`](infra) describes an AWS environment in Terraform, deployed by a
-[manual workflow](.github/workflows/deploy.yml) that stores no AWS keys. It is
-validated in CI but has never been applied, because it costs money.
+[manual workflow](.github/workflows/deploy.yml) that stores no AWS keys and can only run the deploy script with a
+commit SHA. It starts without the demo data and logins unless asked to. It is validated in CI but has never been
+applied, because it costs money.
 
 ## What it does not do
 
 - Refunds: charges to refund are found and listed, but returning the money is the gateway's job.
 - Confirming e-mail addresses and limiting requests: sign-up is deliberately basic, and an API gateway would do the rest.
-  One customer can have at most ten unpaid orders, but those can hold many units, and invented customers could hold more.
+  One customer can have at most ten unpaid orders (the demo allows more, so its buttons keep working), but those can
+  hold many units, and invented customers could hold more.
 - Several warehouses: stock is one number per product, and a very hot product is limited to one sale at a time.
 
 ## License

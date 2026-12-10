@@ -8,6 +8,8 @@ systemctl enable --now docker
 mkdir -p /usr/local/lib/docker/cli-plugins /opt/${name}
 curl -fsSL https://github.com/docker/compose/releases/download/v2.40.0/docker-compose-linux-x86_64 \
   -o /usr/local/lib/docker/cli-plugins/docker-compose
+# The published checksum, written here: a tampered download stops the setup instead of running as root
+echo "bd5835ccbbf06a42dcb5294c65e34a4634b34447afb9ed6fc7adf18a000e0f99  /usr/local/lib/docker/cli-plugins/docker-compose" | sha256sum --check
 chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 
 cat > /opt/${name}/compose.yaml <<'EOF'
@@ -53,11 +55,14 @@ export TAG="$1"
 umask 077
 secret() { aws ssm get-parameter --region ${region} --with-decryption --name "/${name}/$1" --query Parameter.Value --output text; }
 {
+%{ if public_demo ~}
   echo "SPRING_PROFILES_ACTIVE=demo"
+%{ endif ~}
+  echo "ADMIN_EMAIL=${admin_email}"
   echo "DB_HOST=${db_host}"
   echo "DB_PORT=5432"
   echo "KAFKA_BOOTSTRAP_SERVERS=kafka:9092"
-  for key in DB_PASSWORD JWT_SECRET PAYMENT_WEBHOOK_SECRET; do value=$(secret $key); echo "$key=$value"; done
+  for key in DB_PASSWORD JWT_SECRET PAYMENT_WEBHOOK_SECRET ADMIN_PASSWORD; do value=$(secret $key); echo "$key=$value"; done
 } > app.env
 docker compose pull app
 docker compose up --detach --wait --wait-timeout 600
