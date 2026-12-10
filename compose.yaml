@@ -47,6 +47,8 @@ services:
         required: false
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE-demo} # SPRING_PROFILES_ACTIVE= in .env turns the demo off
+      # .env also holds the ports on this computer; inside the container these stay fixed
+      MANAGEMENT_PORT: 9081
       DB_HOST: postgres
       DB_PORT: 5432
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092

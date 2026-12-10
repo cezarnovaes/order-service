@@ -71,7 +71,7 @@ One application, split by business area. Each package under [`com.cezar.orders`]
 is one area, and [a test](src/test/java/com/cezar/orders/ArchitectureTest.java) fails the build if they start to depend
 on each other in circles. The reasons for this and other choices are in [docs/decisions.md](docs/decisions.md).
 
-A good place to start reading: [`PlaceOrder`](src/main/java/com/cezar/orders/order/PlaceOrder.java), about 100 lines.
+A good place to start reading: [`PlaceOrder`](src/main/java/com/cezar/orders/order/PlaceOrder.java), about 120 lines.
 
 ## Tests
 
@@ -100,10 +100,11 @@ that stops catching up. They gather at http://localhost:9093; to be told about t
 ## Delivery
 
 To run it without the sample data, put `SPRING_PROFILES_ACTIVE=` (empty), `JWT_SECRET` and `PAYMENT_WEBHOOK_SECRET` (32
-characters or more), plus `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the first administrator, in `.env`.
+characters or more), plus `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the first administrator, in `.env`. The page at
+http://localhost:8080 belongs to the demo and goes away with it; the API and Swagger stay.
 
 Every push to `main` [runs the tests, starts the stack without Kafka, buys something, does it again with Kafka stopped](.github/workflows/ci.yml),
-and only then publishes the image it tested. [`infra/`](infra) describes an AWS environment in Terraform, deployed by a
+and only then publishes the image it tested (to the repository's package registry, private until someone deploys it). [`infra/`](infra) describes an AWS environment in Terraform, deployed by a
 [manual workflow](.github/workflows/deploy.yml) that stores no AWS keys and can only run the deploy script with a
 commit SHA. It starts without the demo data and logins unless asked to. It is validated in CI but has never been
 applied, because it costs money.

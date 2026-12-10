@@ -31,7 +31,8 @@ HOT=true docker compose --profile load run --rm k6     # HOT=false spreads the o
 k6, the application, PostgreSQL, Kafka and the monitoring all run on the same PC (Intel i5-12400F, 24 GB), so they
 compete for it; on separate machines the absolute numbers would be higher. The two tables in cases.md come from one
 session. It ends by checking that nothing was lost: units out of stock, payments and units in the report must agree. It also measures
-how long the report takes to catch up. The numbers vary by about 15% from run to run, and are from a warm application: the first run after starting is about three
+how long the report takes to catch up. The numbers vary by about 15% from run to run on a quiet PC (a build or a second stack running at the same time lowers
+them by half), and are from a warm application: the first run after starting is about three
 times slower, while Java compiles the code.
 
 All results are in [cases.md](cases.md), next to the problem each one is about.
