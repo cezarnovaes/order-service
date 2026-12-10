@@ -51,7 +51,7 @@ public class PaymentService {
         if (!known.isEmpty()) {
             return repeated(event, known);
         }
-        PaymentOutcome outcome = orders.applyPayment(event.orderId(), event.amount());
+        PaymentOutcome outcome = orders.applyPayment(event.orderId(), event.amount(), event.occurredAt());
         boolean applied = outcome == PaymentOutcome.APPLIED;
         int inserted = jdbc.sql("""
                         insert into payments (event_id, gateway_reference, order_id, amount, status, review_reason, occurred_at)

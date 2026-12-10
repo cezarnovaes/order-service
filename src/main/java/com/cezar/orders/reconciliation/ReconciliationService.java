@@ -67,9 +67,10 @@ class ReconciliationService {
         record Upload(long id, boolean changed) {
         }
         // One upload at a time: two files that share a charge must see each other, or neither would report it.
-        // The pool's 5-second lock timeout applies to this lock too, and a large file can take longer than that: the next
-        // upload must wait its turn, not fail. SET LOCAL ends with this transaction.
+        // The pool's lock and statement timeouts apply to this lock too, and a large file can take longer than 5 seconds:
+        // the next upload must wait its turn, not fail. SET LOCAL ends with this transaction.
         jdbc.sql("set local lock_timeout = '2min'").update();
+        jdbc.sql("set local statement_timeout = '3min'").update();
         jdbc.sql("select pg_advisory_xact_lock(:id)").param("id", LOCK_ID).query(row -> { });
         Upload upload = jdbc.sql("""
                         insert into settlement_runs (checksum, period_from, period_to, line_count)

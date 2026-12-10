@@ -4,6 +4,7 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -22,13 +23,15 @@ public class OrderExpiryJob {
     private final OrderLifecycle lifecycle;
     private final JdbcClient jdbc;
     private final Clock clock;
+    private final Duration grace;
 
-    OrderExpiryJob(OrderLifecycle lifecycle, JdbcClient jdbc, Clock clock, MeterRegistry metrics) {
+    OrderExpiryJob(OrderLifecycle lifecycle, JdbcClient jdbc, Clock clock, MeterRegistry metrics, OrderProperties properties) {
         this.lifecycle = lifecycle;
         this.jdbc = jdbc;
         this.clock = clock;
+        this.grace = properties.latePaymentGrace();
         Gauge.builder("orders.overdue.oldest.seconds", this, OrderExpiryJob::oldestOverdueSeconds)
-                .description("How long the oldest unpaid order has been past its deadline. The job runs every 30 s; alert on minutes.")
+                .description("How long the oldest unpaid order has been due for cancellation (deadline plus grace). The job runs every 30 s; alert on minutes.")
                 .register(metrics);
     }
 
@@ -56,9 +59,9 @@ public class OrderExpiryJob {
     /** Served by orders_unpaid_idx: the oldest deadline is the first entry of the index. */
     double oldestOverdueSeconds() {
         return jdbc.sql("""
-                        select coalesce(extract(epoch from :now - min(expires_at)), 0) from orders
-                        where status = 'PENDING_PAYMENT' and expires_at <= :now""")
-                .param("now", Timestamp.from(clock.instant()))
+                        select coalesce(extract(epoch from :cutoff - min(expires_at)), 0) from orders
+                        where status = 'PENDING_PAYMENT' and expires_at <= :cutoff""")
+                .param("cutoff", Timestamp.from(clock.instant().minus(grace)))
                 .query(Double.class)
                 .single();
     }

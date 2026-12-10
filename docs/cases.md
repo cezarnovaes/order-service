@@ -59,8 +59,10 @@ clean up after a crash. A hash of the cart catches a key reused for a different 
 
 An unpaid order holds stock, so it is cancelled after 30 minutes. A payment can arrive in that very second.
 Payment, cancellation and expiry all lock the order row first, so one of them wins and the other sees the result.
-The deadline decides, not the race: a payment that arrives after it is refused, and cancels the order itself if the job has not
-got there yet. Whichever instance runs first, the answer is the same.
+The deadline decides, not the race. It is judged by when the gateway charged the customer, which it signs, so a payment
+made in time still counts if our side was down when it first arrived; it has five minutes to get through, and the job
+waits that long before cancelling. A payment charged too late, or arriving after those five minutes, is refused and
+cancels the order itself if the job has not got there yet. Whichever instance runs first, the answer is the same.
 
 If the payment loses, the customer **was still charged**. Answering the webhook with an error makes the gateway retry for
 days while nobody knows. So [`PaymentService`](../src/main/java/com/cezar/orders/payment/PaymentService.java) accepts
@@ -85,8 +87,9 @@ and a [relay](../src/main/java/com/cezar/orders/outbox/OutboxRelay.java) moves r
   does both later, when Kafka answers.
 - **Duplicates.** Dying between Kafka's confirmation and the commit sends an event again. The consumer stores the ids it
   has handled, in the transaction that uses them.
-- **Poison.** A message that cannot be understood goes to a dead-letter topic. Anything else, such as a database outage, is retried without
-  limit rather than skipped, so a stuck consumer shows up as lag; [an alert](../monitoring/alerts.yml) fires when the report has not caught up once in five minutes.
+- **Poison.** Only a database outage (down, busy or locked) is retried, without limit rather than skipped, so a stuck
+  consumer shows up as lag. Anything else, foreseen or not, goes to a dead-letter topic, where an alert sees it: retrying
+  a bug for ever would stop a whole partition behind one message. For the lag, [an alert](../monitoring/alerts.yml) fires when the report has not caught up once in five minutes.
 
 **The cost:** up to half a second of delay, and a database transaction that stays open while Kafka confirms.
 

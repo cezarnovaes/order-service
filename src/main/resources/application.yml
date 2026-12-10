@@ -9,8 +9,9 @@ spring:
     hikari:
       maximum-pool-size: 20
       connection-timeout: 5000
-      # A request waiting on a row lock must fail fast, not pile up behind a stuck transaction
-      connection-init-sql: SET lock_timeout = '5s'
+      # A request waiting on a row lock must fail fast, not pile up behind a stuck transaction; and a runaway query must
+      # not hold one of the 20 connections for ever. The slowest real one, a large reconciliation, takes about a second
+      connection-init-sql: SET lock_timeout = '5s'; SET statement_timeout = '30s'
   flyway:
     # A user of its own makes Spring give Flyway separate connections, without the pool's 5-second lock timeout:
     # CREATE INDEX CONCURRENTLY waits for every transaction already using the table, and on a busy database one of
@@ -62,6 +63,10 @@ spring:
 server:
   shutdown: graceful
 
+logging:
+  pattern:
+    # Every line of a request carries its id (RequestIdFilter). On AWS the logs are JSON instead (LOGGING_STRUCTURED_FORMAT_CONSOLE)
+    correlation: "[%X{requestId:-}] "
 management:
   # Separate port: metrics and probes stay off the public listener
   server:
@@ -101,6 +106,7 @@ app:
     replicas: ${KAFKA_REPLICAS:1}
   order:
     payment-window: 30m
+    late-payment-grace: 5m
     max-unpaid: 10
     expiry-interval: 30s
   outbox:

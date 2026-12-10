@@ -21,6 +21,15 @@ jobs:
     timeout-minutes: 20
     environment: demo
     steps:
+      - name: Accept only a commit that is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^[0-9a-f]{40}$ ]] || { echo "The tag must be a full commit SHA"; exit 1; }
+          # "identical" or "ahead" means main contains the commit; a branch's commit would be "diverged" or "behind"
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$TAG...main" --jq .status)
+          [[ "$status" = identical || "$status" = ahead ]] || { echo "$TAG is not on main ($status)"; exit 1; }
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -30,7 +39,6 @@ jobs:
           INSTANCE: ${{ vars.AWS_INSTANCE_ID }}
           TAG: ${{ inputs.tag }}
         run: |
-          [[ "$TAG" =~ ^[0-9a-f]{40}$ ]] || { echo "The tag must be a full commit SHA"; exit 1; }
           # A document that can only run deploy.sh with a SHA, not any shell command (AWS checks the pattern again)
           command=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name order-service-deploy \
             --parameters "tag=$TAG" --query Command.CommandId --output text)

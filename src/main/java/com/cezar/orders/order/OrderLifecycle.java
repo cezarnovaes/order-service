@@ -6,6 +6,8 @@ import com.cezar.orders.shared.DomainException;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -27,22 +29,28 @@ public class OrderLifecycle {
     private final OrderEvents events;
     private final JdbcClient jdbc;
     private final Clock clock;
+    private final Duration grace;
 
-    OrderLifecycle(OrderRepository orders, StockService stock, OrderEvents events, JdbcClient jdbc, Clock clock) {
+    OrderLifecycle(OrderRepository orders, StockService stock, OrderEvents events, JdbcClient jdbc, Clock clock,
+                   OrderProperties properties) {
         this.orders = orders;
         this.stock = stock;
         this.events = events;
         this.jdbc = jdbc;
         this.clock = clock;
+        this.grace = properties.latePaymentGrace();
     }
 
     /**
      * Never throws for a business reason: the money already moved, so the caller has to record the outcome.
-     * A payment after the deadline is refused even if the expiry job has not reached the order yet, and cancels it
-     * itself: the answer depends on the deadline, not on which instance ran first.
+     * <p>
+     * The deadline is judged by when the gateway charged the customer (it signs that time), so a payment made in time
+     * still counts if our side was down when it first arrived. It must arrive within the grace, which the expiry job
+     * also waits for. A payment charged too late, or arriving too late, is refused and cancels the order itself: both
+     * rules use the same times as the job, so the answer never depends on which instance ran first.
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    public PaymentOutcome applyPayment(UUID orderId, BigDecimal amount) {
+    public PaymentOutcome applyPayment(UUID orderId, BigDecimal amount, Instant chargedAt) {
         Order order = orders.findForUpdate(orderId).orElse(null);
         if (order == null) {
             return PaymentOutcome.UNKNOWN_ORDER;
@@ -51,7 +59,9 @@ public class OrderLifecycle {
             case CANCELLED -> PaymentOutcome.ORDER_CANCELLED;
             case PAID, SHIPPED -> PaymentOutcome.ALREADY_PAID;
             case PENDING_PAYMENT -> {
-                if (!clock.instant().isBefore(order.getExpiresAt())) { // the job's condition: expires_at <= now
+                boolean chargedInTime = chargedAt.isBefore(order.getExpiresAt());
+                boolean arrivedInTime = clock.instant().isBefore(order.getExpiresAt().plus(grace)); // the job's condition
+                if (!chargedInTime || !arrivedInTime) {
                     cancelAndRestock(order);
                     yield PaymentOutcome.ORDER_CANCELLED;
                 }
@@ -109,7 +119,7 @@ public class OrderLifecycle {
     }
 
     /**
-     * Cancels one unpaid order past its deadline. SKIP LOCKED lets several instances share the work, and
+     * Cancels one unpaid order past its deadline and the grace. SKIP LOCKED lets several instances share the work, and
      * steps around an order whose payment is being applied right now.
      *
      * @param skip orders that already failed in this run, so that one broken order cannot stop all the others
@@ -119,10 +129,10 @@ public class OrderLifecycle {
     public boolean expireNext(Set<UUID> skip) {
         Optional<UUID> due = jdbc.sql("""
                         select id from orders
-                        where status = 'PENDING_PAYMENT' and expires_at <= :now and id <> all(cast(:skip as uuid[]))
+                        where status = 'PENDING_PAYMENT' and expires_at <= :cutoff and id <> all(cast(:skip as uuid[]))
                         order by expires_at limit 1
                         for update skip locked""")
-                .param("now", Timestamp.from(clock.instant()))
+                .param("cutoff", Timestamp.from(clock.instant().minus(grace))) // a payment made in time may still be on its way
                 .param("skip", skip.stream().map(UUID::toString).collect(Collectors.joining(",", "{", "}")))
                 .query(UUID.class)
                 .optional();

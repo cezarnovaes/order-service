@@ -99,6 +99,9 @@ vigiam o que passaria despercebido, porque as vendas continuam: eventos que não
 que para de se atualizar. Eles se acumulam em http://localhost:9093; para ser avisado, coloque Slack ou e-mail no
 [alertmanager.yml](monitoring/alertmanager.yml).
 
+Toda resposta traz um `X-Request-Id`, e toda linha de log daquela requisição o mostra, então uma falha pode ser seguida
+nos logs. Na AWS os logs saem em JSON, um objeto por linha.
+
 ## Entrega
 
 Para rodar sem os dados de exemplo, coloque no `.env` `SPRING_PROFILES_ACTIVE=` (vazio), `JWT_SECRET` e
@@ -114,7 +117,8 @@ aplicado, porque custa dinheiro.
 ## O que não faz
 
 - Estornos: as cobranças a estornar são encontradas e listadas, mas devolver o dinheiro é papel do gateway.
-- Confirmar e-mails e limitar requisições: o cadastro é básico de propósito, e um API gateway faria o resto.
+- Confirmar e-mails: o cadastro é básico de propósito. O limite de requisições por endereço fica na frente da aplicação,
+  no WAF em [infra/](infra/waf.tf); a aplicação só limita quantas verificações de senha rodam ao mesmo tempo.
   Um cliente pode ter no máximo dez pedidos não pagos (a demonstração permite mais, para os botões continuarem
   funcionando), mas eles podem segurar muitas unidades, e clientes inventados poderiam segurar mais.
 - Revogar um login: um token vale pelos seus 30 minutos, então uma permissão retirada só vale quando ele expira.

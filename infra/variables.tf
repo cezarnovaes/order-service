@@ -16,7 +16,7 @@ variable "public_demo" {
 
 variable "monthly_budget_usd" {
   type    = string
-  default = "40"
+  default = "50"
 }
 
 variable "github_repository" {

@@ -27,19 +27,20 @@ import org.springframework.web.bind.annotation.RestController;
 class AuthController {
 
     private final Accounts accounts;
-    private final PasswordEncoder passwords;
+    private final PasswordChecks passwords;
     private final JwtEncoder jwts;
     private final JwtProperties properties;
     private final Clock clock;
     private final String decoyHash;
 
-    AuthController(Accounts accounts, PasswordEncoder passwords, JwtEncoder jwts, JwtProperties properties, Clock clock) {
+    AuthController(Accounts accounts, PasswordChecks passwords, PasswordEncoder encoder, JwtEncoder jwts,
+                   JwtProperties properties, Clock clock) {
         this.accounts = accounts;
         this.passwords = passwords;
         this.jwts = jwts;
         this.properties = properties;
         this.clock = clock;
-        this.decoyHash = passwords.encode("decoy");
+        this.decoyHash = encoder.encode("decoy");
     }
 
     record Credentials(@NotBlank @Size(max = 254) String email, @NotBlank @Size(max = 72) String password) {

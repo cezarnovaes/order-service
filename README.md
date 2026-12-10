@@ -97,6 +97,9 @@ watch for what would otherwise go unnoticed, because sales carry on: events that
 that stops catching up. They gather at http://localhost:9093; to be told about them, add Slack or e-mail to
 [alertmanager.yml](monitoring/alertmanager.yml).
 
+Every response carries an `X-Request-Id`, and every log line of that request shows it, so one failure can be followed
+through the logs. On AWS the logs are JSON, one object per line.
+
 ## Delivery
 
 To run it without the sample data, put `SPRING_PROFILES_ACTIVE=` (empty), `JWT_SECRET` and `PAYMENT_WEBHOOK_SECRET` (32
@@ -112,7 +115,8 @@ applied, because it costs money.
 ## What it does not do
 
 - Refunds: charges to refund are found and listed, but returning the money is the gateway's job.
-- Confirming e-mail addresses and limiting requests: sign-up is deliberately basic, and an API gateway would do the rest.
+- Confirming e-mail addresses: sign-up is deliberately basic. Requests per address are limited in front of the application,
+  by the WAF in [infra/](infra/waf.tf); the application itself only caps how many password checks run at once.
   One customer can have at most ten unpaid orders (the demo allows more, so its buttons keep working), but those can
   hold many units, and invented customers could hold more.
 - Revoking a login: a token stays valid for its 30 minutes, so a removed permission takes effect when it expires.

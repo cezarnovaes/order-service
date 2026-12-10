@@ -65,7 +65,7 @@ H2 has neither `SKIP LOCKED` behaviour nor partial indexes nor advisory locks li
 proves little. Containers cost about 30 seconds per build.
 
 ### AWS: one EC2 instance, not ECS, MSK and a load balancer
-About 35 dollars a month instead of several hundred, for a demonstration that tolerates downtime. Only CloudFront can
+About 40 dollars a month instead of several hundred, for a demonstration that tolerates downtime. Only CloudFront can
 reach it, the database has no public address, and there is no SSH. Two gaps a real shop would close: CloudFront talks to
 the instance over HTTP, and everything stops if the instance does. A third: "only CloudFront" means anyone's CloudFront,
 until the application checks a secret header.

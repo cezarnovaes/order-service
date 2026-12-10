@@ -3,6 +3,8 @@ FROM eclipse-temurin:25-jdk@sha256:52caa0722fa695e3a66e032aaae9d3aac46662fdb8b63
 WORKDIR /src
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
+# unzip makes the wrapper fetch the .zip, the file its checksum is for (without it, it fetches a .tar.gz)
+RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*
 # Dependencies first: they change rarely, so this layer is usually cached
 RUN chmod +x mvnw && ./mvnw -q -B dependency:go-offline
 COPY src src

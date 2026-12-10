@@ -22,11 +22,10 @@ class ImageVersionsTest {
             + ":[\\w.-]+@sha256:[0-9a-f]{64}");
 
     @Test
-    void the_tests_run_the_same_postgres_and_kafka_as_compose() throws IOException {
+    void the_tests_run_exactly_the_postgres_and_kafka_of_compose() throws IOException {
         var compose = images("compose.yaml");
 
-        assertThat(compose).anyMatch(image -> image.startsWith(Containers.POSTGRES + "@"));
-        assertThat(compose).anyMatch(image -> image.startsWith(Containers.KAFKA + "@"));
+        assertThat(compose).contains(Containers.POSTGRES, Containers.KAFKA);
     }
 
     @Test

@@ -32,7 +32,7 @@ class Benchmarks {
 
     private static final int RUNS = 5;
 
-    private final PostgreSQLContainer postgres = new PostgreSQLContainer(Containers.POSTGRES);
+    private final PostgreSQLContainer postgres = new PostgreSQLContainer(Containers.postgresImage());
     private HikariDataSource pool;
     private JdbcTemplate jdbc;
 

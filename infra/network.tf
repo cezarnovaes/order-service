@@ -77,8 +77,9 @@ resource "aws_vpc_security_group_ingress_rule" "database_from_app" {
 
 # HTTPS, without buying a domain or running a load balancer
 resource "aws_cloudfront_distribution" "main" {
-  enabled = true
-  comment = local.name
+  enabled    = true
+  comment    = local.name
+  web_acl_id = aws_wafv2_web_acl.main.arn # limits sign-in attempts per address (waf.tf)
 
   origin {
     origin_id   = "app"
