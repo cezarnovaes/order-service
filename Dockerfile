@@ -1,4 +1,5 @@
-FROM eclipse-temurin:25-jdk AS build
+# Images by digest: a tag can point to a different image tomorrow. Dependabot proposes the updates
+FROM eclipse-temurin:25-jdk@sha256:52caa0722fa695e3a66e032aaae9d3aac46662fdb8b63dfa81456050226eed75 AS build
 WORKDIR /src
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
@@ -8,7 +9,7 @@ COPY src src
 RUN ./mvnw -q -B -DskipTests package \
     && java -Djarmode=tools -jar target/order-service-*.jar extract --layers --destination /layers --launcher
 
-FROM eclipse-temurin:25-jre-alpine
+FROM eclipse-temurin:25-jre-alpine@sha256:69c2a26e9894016e274c880fa542956d005b3755f84db765145185e87405bd89
 LABEL org.opencontainers.image.source=https://github.com/cezarnovaes/order-service
 RUN adduser -D -H app
 USER app

@@ -16,16 +16,21 @@ import org.springframework.util.backoff.ExponentialBackOff;
 @Configuration
 class KafkaConfig {
 
-    private static final int PARTITIONS = 3;
-
+    /**
+     * One copy is right for the single broker of the demo. On a real cluster set app.kafka.replicas to 3: with one copy,
+     * a lost disk loses events the outbox has already marked as published. The dead-letter topic has as many partitions
+     * as the main one, because a failed record goes to the partition of the same number.
+     */
     @Bean
-    NewTopic ordersTopic(@Value("${app.outbox.topic}") String topic) {
-        return TopicBuilder.name(topic).partitions(PARTITIONS).replicas(1).build();
+    NewTopic ordersTopic(@Value("${app.outbox.topic}") String topic, @Value("${app.kafka.partitions}") int partitions,
+                         @Value("${app.kafka.replicas}") short replicas) {
+        return TopicBuilder.name(topic).partitions(partitions).replicas(replicas).build();
     }
 
     @Bean
-    NewTopic ordersDeadLetterTopic(@Value("${app.outbox.topic}") String topic) {
-        return TopicBuilder.name(topic + "-dlt").partitions(PARTITIONS).replicas(1).build();
+    NewTopic ordersDeadLetterTopic(@Value("${app.outbox.topic}") String topic, @Value("${app.kafka.partitions}") int partitions,
+                                   @Value("${app.kafka.replicas}") short replicas) {
+        return TopicBuilder.name(topic + "-dlt").partitions(partitions).replicas(replicas).build();
     }
 
     /**

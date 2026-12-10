@@ -116,6 +116,7 @@ aplicado, porque custa dinheiro.
 - Confirmar e-mails e limitar requisições: o cadastro é básico de propósito, e um API gateway faria o resto.
   Um cliente pode ter no máximo dez pedidos não pagos (a demonstração permite mais, para os botões continuarem
   funcionando), mas eles podem segurar muitas unidades, e clientes inventados poderiam segurar mais.
+- Revogar um login: um token vale pelos seus 30 minutos, então uma permissão retirada só vale quando ele expira.
 - Vários depósitos: o estoque é um número por produto, e um produto muito disputado vende uma unidade de cada vez.
 
 ## Licença

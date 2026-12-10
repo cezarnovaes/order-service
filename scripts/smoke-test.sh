@@ -3,7 +3,7 @@
 #   scripts/smoke-test.sh [base URL]     default: http://localhost:$APP_PORT, from .env if it is there, else 8080
 set -euo pipefail
 # Git Bash on Windows has no jq: borrow it from a container (slower, but nothing to install)
-command -v jq >/dev/null || jq() { docker run --rm -i ghcr.io/jqlang/jq:1.8.1 "$@"; }
+command -v jq >/dev/null || jq() { docker run --rm -i ghcr.io/jqlang/jq:1.8.1@sha256:4f34c6d23f4b1372ac789752cc955dc67c2ae177eb1b5860b75cdc5091ce6f91 "$@"; }
 port=$(sed -n 's/^APP_PORT=//p' .env 2>/dev/null | tr -d '\r' || true)
 API="${1:-http://localhost:${port:-8080}}/api/v1"
 

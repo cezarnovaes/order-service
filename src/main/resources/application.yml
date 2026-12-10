@@ -90,6 +90,9 @@ app:
     webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
     tolerance: 5m
   kafka-check-interval: 5s
+  kafka:
+    partitions: 3 # the consumer runs one thread per partition (spring.kafka.listener.concurrency)
+    replicas: ${KAFKA_REPLICAS:1}
   order:
     payment-window: 30m
     max-unpaid: 10

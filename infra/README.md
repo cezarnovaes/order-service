@@ -7,7 +7,7 @@ flowchart LR
     github[GitHub Actions] -- "short-lived token" --> ssm[Systems Manager] --> ec2
 ```
 
-**It costs about 35 US dollars a month while it exists**, and a budget alert warns by e-mail. It has been validated but
+**It costs about 35 to 40 US dollars a month while it exists**, and a budget alert warns by e-mail. It has been validated but
 never applied, so expect to fix something the first time.
 
 ```bash
@@ -19,7 +19,14 @@ Then copy the three `AWS_*` outputs into the repository variables (Settings, Sec
 make the image public in the repository's Packages, and run the *Deploy to AWS* workflow. `terraform destroy` removes everything.
 
 To rotate the passwords, raise `secrets_version`, apply and deploy right away: the database changes its password at once, and the
-running application only learns the new one when it is deployed.
+running application only learns the new one when it is deployed. The administrator's new password applies on that start too.
+
+What watches it: e-mails to `alert_email` when AWS sees the instance fail (it is also recovered or restarted
+automatically), and when a health check stops getting the catalog through CloudFront. Confirm the subscription e-mails AWS
+sends. The Prometheus alerts of the local setup are not deployed here.
+
+The Terraform state stays on the machine that runs `apply`. For a team it would live in an S3 bucket with locking, so two
+people cannot apply at once; for one person trying it out, a local file is enough.
 
 It starts empty, without the demo data. The administrator logs in with `alert_email` and the password kept in the SSM
 parameter `/order-service/ADMIN_PASSWORD` (Systems Manager, Parameter Store, show decrypted value). To show the demo to

@@ -1,3 +1,5 @@
+# Everything is pinned (actions by commit, images by digest, libraries by version), so this proposes the updates:
+# one pull request per ecosystem a month, which CI then tests like any other change.
 version: 2
 updates:
   - package-ecosystem: maven
@@ -16,6 +18,13 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule: { interval: monthly }
+    groups:
+      all: { patterns: ["*"] }
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      all: { patterns: ["*"] }
   - package-ecosystem: terraform
     directory: /infra
     schedule: { interval: monthly }

@@ -114,6 +114,7 @@ applied, because it costs money.
 - Confirming e-mail addresses and limiting requests: sign-up is deliberately basic, and an API gateway would do the rest.
   One customer can have at most ten unpaid orders (the demo allows more, so its buttons keep working), but those can
   hold many units, and invented customers could hold more.
+- Revoking a login: a token stays valid for its 30 minutes, so a removed permission takes effect when it expires.
 - Several warehouses: stock is one number per product, and a very hot product is limited to one sale at a time.
 
 ## License

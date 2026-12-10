@@ -69,4 +69,5 @@ until the application checks a secret header.
 The workflow could send any shell command with `AWS-RunShellScript`, so whoever controls it would be root on the instance and
 could read every secret. It may only run a Systems Manager document that calls the deploy script with a value matching a
 commit SHA, checked by AWS as well. `latest` is not accepted, because it can point to a different image tomorrow, and the
-actions in the workflows are pinned to commit SHAs for the same reason.
+actions in the workflows are pinned to commit SHAs, and container images to digests, for the same reason.
+Dependabot proposes the updates once a month, and CI tests them like any other change.
