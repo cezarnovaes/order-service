@@ -22,14 +22,14 @@ Read the proportions, not the milliseconds; yours will differ. What they leave o
 ## Load on the real API
 
 The stock table compares SQL. For the whole path (HTTP, security, JSON, four tables),
-[`load-test.js`](../scripts/load-test.js) makes 50 customers place and pay orders for 30 seconds against the running demo:
+[`load-test.js`](../scripts/load-test.js) makes 50 customers, each with an account, place and pay orders for 30 seconds against the running demo:
 
 ```bash
 docker run --rm -i --network order-service_default -e HOT=true grafana/k6 run - < scripts/load-test.js
 ```
 
 It ends by checking that nothing was lost: units out of stock, payments and units in the report must agree. It also measures
-how long the report takes to catch up. The numbers are from a warm application: the first run after starting is about three
+how long the report takes to catch up. The numbers vary by about 15% from run to run, and are from a warm application: the first run after starting is about three
 times slower, while Java compiles the code.
 
 All results are in [cases.md](cases.md), next to the problem each one is about.

@@ -36,3 +36,6 @@ build/
 .terraform/
 *.tfstate*
 *.tfvars
+
+### Local settings ###
+.env

@@ -31,7 +31,11 @@ carregados dois anos de vendas de uma loja real (36 mil vendas, 780 mil itens, [
 | Logins de teste, senha `demo1234` | `ana@example.com` (cliente), `admin@example.com` |
 | Banco de dados | `localhost:5433`; banco, usuário e senha `orders` |
 
-Alguma porta ocupada? `APP_PORT=8090 DB_PORT=5440 docker compose up`. Para recomeçar do zero: `docker compose down -v`.
+Para ver gráficos do sistema funcionando (Prometheus e Grafana): `docker compose --profile monitoring up --build` e abra
+**http://localhost:3000**.
+
+Alguma porta ocupada? Crie um arquivo `.env` com, por exemplo, `APP_PORT=8090`. As outras são `DB_PORT`, `KAFKA_PORT` e
+`MANAGEMENT_PORT`. Para recomeçar do zero: `docker compose down -v`.
 
 ## Seis problemas e suas soluções
 

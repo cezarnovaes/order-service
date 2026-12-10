@@ -91,6 +91,20 @@ class PaymentTest extends IntegrationTest {
     }
 
     @Test
+    void the_same_charge_for_another_order_or_amount_is_not_mistaken_for_a_duplicate() {
+        Order order = newOrder();
+        PaymentEvent event = charge(order.getId(), "100.00");
+        payments.record(event);
+
+        var otherOrder = new PaymentEvent(event.eventId(), event.gatewayReference(), newOrder().getId(), event.amount(), Instant.now());
+        var otherAmount = new PaymentEvent("evt_" + UUID.randomUUID(), event.gatewayReference(), order.getId(), new BigDecimal("90.00"), Instant.now());
+        var otherCharge = new PaymentEvent(event.eventId(), "ch_" + UUID.randomUUID(), order.getId(), event.amount(), Instant.now());
+        for (PaymentEvent strange : List.of(otherOrder, otherAmount, otherCharge)) {
+            assertThat(payments.record(strange)).isEqualTo(Result.CONFLICT);
+        }
+    }
+
+    @Test
     void money_for_a_cancelled_order_is_kept_for_refund() {
         Order order = newOrder();
         lifecycle.cancel(order.getId(), ADMIN);

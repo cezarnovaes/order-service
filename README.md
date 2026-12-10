@@ -30,7 +30,8 @@ and loads two years of sales from a real shop (36,000 sales, 780,000 order lines
 | Demo logins, password `demo1234` | `ana@example.com` (customer), `admin@example.com` |
 | Database | `localhost:5433`, database, user and password `orders` |
 
-Is a port taken? `APP_PORT=8090 DB_PORT=5440 docker compose up`. To start over with fresh data: `docker compose down -v`.
+Is a port taken? Create a file named `.env` with, for example, `APP_PORT=8090`. The others are `DB_PORT`, `KAFKA_PORT` and
+`MANAGEMENT_PORT`. To start over with fresh data: `docker compose down -v`.
 
 ## Six problems and how they are solved
 
@@ -76,9 +77,20 @@ A good place to start reading: [`PlaceOrder`](src/main/java/com/cezar/orders/ord
 ./mvnw verify      # needs JDK 25 and a running Docker
 ```
 
-Most of the 120-odd tests run against a real PostgreSQL and a real Kafka, because locks, unique keys and
+Most of the 140-odd tests run against a real PostgreSQL and a real Kafka, because locks, unique keys and
 consumer offsets are exactly what a mock would get wrong. The important ones start many threads at once and check that
 the stock and the money still add up.
+
+## Watching it run
+
+![Requests, response times, the outbox and database connections during the load test](docs/images/monitoring.png)
+
+```bash
+docker compose --profile monitoring up --build
+```
+
+adds Prometheus and Grafana, with a dashboard at **http://localhost:3000** and [alerts](monitoring/alerts.yml) at http://localhost:9090/alerts
+for what would otherwise go unnoticed, such as events that do not reach Kafka.
 
 ## Delivery
 
@@ -94,7 +106,7 @@ validated in CI but has never been applied, because it costs money.
 
 - Refunds: charges to refund are found and listed, but returning the money is the gateway's job.
 - Confirming e-mail addresses and limiting requests: sign-up is deliberately basic, and an API gateway would do the rest.
-  One customer can hold stock with at most ten unpaid orders, but many invented customers could hold more.
+  One customer can have at most ten unpaid orders, but those can hold many units, and invented customers could hold more.
 - Several warehouses: stock is one number per product, and a very hot product is limited to one sale at a time.
 
 ## License

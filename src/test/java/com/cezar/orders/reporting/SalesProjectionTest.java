@@ -3,6 +3,8 @@ package com.cezar.orders.reporting;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.oneOf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -70,6 +72,7 @@ class SalesProjectionTest extends IntegrationTest {
     void a_paid_order_travels_through_kafka_into_the_report() throws Exception {
         long product = newProduct("12.50", 100);
         long other = newProduct("1.00", 100);
+        String today = LocalDate.now(ZoneOffset.UTC).toString(); // the report may start a day later if midnight passes
         pay(placeOrder.place(newCustomer(), "a", List.of(new Line(product, 3), new Line(other, 1))).order());
         placeOrder.place(newCustomer(), "b", List.of(new Line(product, 50))); // never paid, must not count
         relay.drain();
@@ -78,10 +81,10 @@ class SalesProjectionTest extends IntegrationTest {
         assertThat(salesOf(product).units()).isEqualTo(3);
         assertThat(salesOf(product).revenue()).isEqualByComparingTo("37.50");
 
-        String today = LocalDate.now(ZoneOffset.UTC).toString();
-        mvc.perform(get("/api/v1/reports/sales").param("from", today).param("to", today).with(admin()))
+        String tomorrow = LocalDate.parse(today).plusDays(1).toString();
+        mvc.perform(get("/api/v1/reports/sales").param("from", today).param("to", tomorrow).with(admin()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.days[0].day").value(today));
+                .andExpect(jsonPath("$.days[0].day").value(is(oneOf(today, tomorrow))));
     }
 
     @Test

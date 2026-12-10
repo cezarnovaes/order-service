@@ -18,4 +18,7 @@ terraform apply -var alert_email=you@example.com
 Then copy the three `AWS_*` outputs into the repository variables (Settings, Secrets and variables, Actions, Variables),
 make the image public in the repository's Packages, and run the *Deploy to AWS* workflow. `terraform destroy` removes everything.
 
+To rotate the passwords, raise `secrets_version`, apply and deploy right away: the database changes its password at once, and the
+running application only learns the new one when it is deployed.
+
 There is one thing to know before using it for real: it starts the `demo` profile, whose logins are public.

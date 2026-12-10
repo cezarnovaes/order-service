@@ -1,8 +1,10 @@
 package com.cezar.orders.shared;
 
+import java.sql.SQLException;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.dao.TransientDataAccessException;
@@ -16,9 +18,12 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.validation.FieldError;
+import org.springframework.validation.method.ParameterErrors;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 @RestControllerAdvice
@@ -55,12 +60,19 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     ResponseEntity<ProblemDetail> integrity(DataIntegrityViolationException e) {
+        // Class 22: PostgreSQL cannot even store the value, such as text with a NUL character. That is bad input
+        if (e.getMostSpecificCause() instanceof SQLException sql && sql.getSQLState() != null && sql.getSQLState().startsWith("22")) {
+            return respond(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "The request has a value that cannot be stored");
+        }
         log.warn("Constraint violation", e);
         return respond(HttpStatus.CONFLICT, "CONFLICT", "The change conflicts with existing data");
     }
 
-    /** Lock timeout, deadlock victim or exhausted pool: the request is safe to repeat. */
-    @ExceptionHandler({TransientDataAccessException.class, CannotCreateTransactionException.class})
+    /**
+     * Lock timeout, deadlock victim or exhausted pool: the request is safe to repeat. An exhausted pool has two names:
+     * CannotCreateTransaction inside a transaction, DataAccessResourceFailure outside one.
+     */
+    @ExceptionHandler({TransientDataAccessException.class, CannotCreateTransactionException.class, DataAccessResourceFailureException.class})
     ResponseEntity<ProblemDetail> busy(Exception e) {
         log.warn("Database busy", e);
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -84,10 +96,27 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(
             MethodArgumentNotValidException e, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        return invalid(e.getBindingResult().getFieldErrors().stream().map(ApiExceptionHandler::describe).toList());
+    }
+
+    /** What Spring throws instead when the method also has rules on a header or a query parameter. */
+    @Override
+    protected ResponseEntity<Object> handleHandlerMethodValidationException(
+            HandlerMethodValidationException e, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        return invalid(e.getParameterValidationResults().stream()
+                .flatMap(result -> result instanceof ParameterErrors body
+                        ? body.getFieldErrors().stream().map(ApiExceptionHandler::describe)
+                        : result.getResolvableErrors().stream().map(error -> new FieldProblem(
+                                result.getMethodParameter().getParameterName(), error.getDefaultMessage())))
+                .toList());
+    }
+
+    private static FieldProblem describe(FieldError error) {
+        return new FieldProblem(error.getField(), error.getDefaultMessage());
+    }
+
+    private static ResponseEntity<Object> invalid(List<FieldProblem> errors) {
         ProblemDetail problem = problem(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "The request has invalid fields");
-        List<FieldProblem> errors = e.getBindingResult().getFieldErrors().stream()
-                .map(f -> new FieldProblem(f.getField(), f.getDefaultMessage()))
-                .toList();
         problem.setProperty("errors", errors);
         return ResponseEntity.badRequest().body(problem);
     }

@@ -31,9 +31,7 @@ public class StockService {
     }
 
     public Reservation reserve(long productId, int quantity) {
-        if (quantity <= 0) {
-            throw new IllegalArgumentException("Quantity must be positive"); // a negative one would add stock
-        }
+        requirePositive(quantity);
         return jdbc.sql("""
                         update products set stock = stock - :quantity
                         where id = :id and active and stock >= :quantity
@@ -48,9 +46,17 @@ public class StockService {
     }
 
     public void release(long productId, int quantity) {
+        requirePositive(quantity);
         jdbc.sql("update products set stock = stock + :quantity where id = :id")
                 .param("id", productId)
                 .param("quantity", quantity)
                 .update();
+    }
+
+    /** Reserving a negative quantity would add stock, and releasing one would take it. */
+    private static void requirePositive(int quantity) {
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("Quantity must be positive");
+        }
     }
 }

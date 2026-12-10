@@ -35,11 +35,10 @@ one PC, 50 customers who order and pay get through:
 
 | | Orders per second | p95 of an order | p95 of people just browsing |
 |---|---|---|---|
-| Buying 1,000 different products | 701 | 79 ms | 98 ms |
-| All buying the same product | 235 | 338 ms | 179 ms |
+| Buying 1,000 different products | 1,344 | 36 ms | 48 ms |
+| All buying the same product | 457 | 146 ms | 44 ms |
 
-The buyers in the queue also hold database connections, so people who are only browsing wait longer too. That is the right
-trade for almost any shop; a ticket sale for a stadium would need the stock split over several rows.
+That is the right trade for almost any shop; a ticket sale for a stadium would need the stock split over several rows.
 
 ## 2. The customer clicks twice
 
@@ -63,7 +62,8 @@ Payment, cancellation and expiry all lock the order row first, so one of them wi
 
 If the payment loses, the customer **was still charged**. Answering the webhook with an error makes the gateway retry for
 days while nobody knows. So [`PaymentService`](../src/main/java/com/cezar/orders/payment/PaymentService.java) accepts
-every authentic payment and records what it could not apply: cancelled order, wrong amount, paid twice, unknown order.
+every authentic payment and records what it could not apply: cancelled order, wrong amount, paid twice, unknown order. A charge reported a second
+time for another order or amount is not a duplicate but a contradiction: it is logged as an error, and an alert watches for it.
 `GET /api/v1/payments/review` lists them, and `POST /api/v1/payments/{id}/resolve` records who dealt with one and how.
 
 The expiry job uses `FOR UPDATE SKIP LOCKED`: several instances share the work, and an order being paid right now is skipped.
@@ -99,10 +99,10 @@ All the tests were green, and then the load test left the report minutes behind.
    once per poll, which is Spring Kafka's default, on one thread per partition. A crash redelivers more events, which is
    harmless because duplicates are dropped anyway.
 
-| 30 seconds of orders, each one paid | Orders | Report complete after the last one |
+| 30 seconds of orders for one product, each one paid | Orders | Report complete after the last one |
 |---|---|---|
-| Confirming every message, one thread | 19,466 | 257 s |
-| **Now** | 21,015 | **6 s** |
+| Confirming every message, one thread | 8,416 | 102 s |
+| **Now** | 9,314 | **5 s** |
 
 At the end, the units missing from the stock, the payments applied and the units in the report are the same number.
 [Run it yourself](benchmarks.md#load-on-the-real-api).

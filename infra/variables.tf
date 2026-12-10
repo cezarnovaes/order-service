@@ -20,7 +20,7 @@ variable "github_repository" {
 }
 
 variable "secrets_version" {
-  description = "Increase to rotate every password and key"
+  description = "Increase to rotate every password and key. The running application keeps the old ones, so deploy right after"
   type        = number
   default     = 1
 }
