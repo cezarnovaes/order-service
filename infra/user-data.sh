@@ -4,6 +4,9 @@ set -euo pipefail
 fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
 echo '/swapfile none swap sw 0 0' >> /etc/fstab
 dnf install -y docker
+# Container logs are kept, but capped: without this they grow until the 20 GB disk is full
+mkdir -p /etc/docker
+echo '{"log-driver": "json-file", "log-opts": {"max-size": "20m", "max-file": "5"}}' > /etc/docker/daemon.json
 systemctl enable --now docker
 mkdir -p /usr/local/lib/docker/cli-plugins /opt/${name}
 curl -fsSL https://github.com/docker/compose/releases/download/v2.40.0/docker-compose-linux-x86_64 \
@@ -15,7 +18,7 @@ chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 cat > /opt/${name}/compose.yaml <<'EOF'
 services:
   kafka:
-    image: apache/kafka:4.1.0
+    image: apache/kafka:4.1.0@sha256:bff074a5d0051dbc0bbbcd25b045bb1fe84833ec0d3c7c965d1797dd289ec88f
     mem_limit: 700m
     restart: unless-stopped
     environment:

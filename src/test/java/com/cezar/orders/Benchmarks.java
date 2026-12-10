@@ -204,6 +204,24 @@ class Benchmarks {
         }
     }
 
+    // ---- The cleanup indexes (docs/decisions.md) ------------------------------------------------
+
+    @Test
+    void cleanup_indexes() {
+        jdbc.execute("create table bench_log (id bigint, at timestamptz)");
+        jdbc.update("insert into bench_log select n, now() - interval '400 days' + n * interval '30 seconds' from generate_series(1, 1000000) n");
+        jdbc.execute("create index bench_log_btree on bench_log (at)");
+        jdbc.execute("create index bench_log_brin on bench_log using brin (at)");
+        System.out.println("BENCH | a million rows in time order: BRIN " + size("bench_log_brin") + ", B-tree " + size("bench_log_btree"));
+        jdbc.execute("drop index bench_log_btree");
+        jdbc.execute("vacuum analyze bench_log");
+        report("old rows found with BRIN alone", "select count(*) from bench_log where at < now() - interval '370 days'");
+    }
+
+    private String size(String index) {
+        return jdbc.queryForObject("select pg_size_pretty(pg_relation_size(?::regclass))", String.class, index);
+    }
+
     // --------------------------------------------------------------------------------------------
 
     private void report(String label, String sql) {

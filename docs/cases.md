@@ -77,8 +77,9 @@ and a [relay](../src/main/java/com/cezar/orders/outbox/OutboxRelay.java) moves r
 - **Order.** A batch takes at most the oldest event of each order, so an event that fails holds back its own order's
   next events and nothing else. It is tried again after a growing pause, so events that always fail cannot fill every
   batch. An advisory lock keeps one relay active.
-- **Starting up.** By default Spring creates topics and starts consumers once, while the application starts, and a missing
-  broker stops it from starting at all. [`KafkaConnection`](../src/main/java/com/cezar/orders/messaging/KafkaConnection.java)
+- **Starting up.** By default Spring creates topics and starts consumers once, while the application starts. Without a
+  broker at that moment the application starts without its topics, and with automatic topic creation off they would
+  never appear. [`KafkaConnection`](../src/main/java/com/cezar/orders/messaging/KafkaConnection.java)
   does both later, when Kafka answers.
 - **Duplicates.** Dying between Kafka's confirmation and the commit sends an event again. The consumer stores the ids it
   has handled, in the transaction that uses them.

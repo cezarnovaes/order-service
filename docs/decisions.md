@@ -50,7 +50,7 @@ controller reaches for `JdbcClient` or the `EntityManager`. The demo page is the
 ### Indexes for the cleanups: BRIN, built concurrently
 The nightly deletes find old rows by time. Those tables only grow at the end, in time order, so a BRIN index, which
 stores the time range of each block of rows, does the job in a few kilobytes and costs inserts almost nothing: for a
-million rows, 24 kB against 21 MB for a B-tree, and the delete still uses it. It is built with `CONCURRENTLY`, which
+million rows, 24 kB against 21 MB for a B-tree, and the delete still uses it (`Benchmarks#cleanup_indexes`). It is built with `CONCURRENTLY`, which
 does not block writes, so the migration is safe on a large live table. The indexes of the third migration were not: they
 went in while those tables were still empty. **Reconsider when** rows stop arriving in time order, as after a bulk
 import of old data; then a B-tree.
@@ -69,4 +69,5 @@ until the application checks a secret header.
 The workflow could send any shell command with `AWS-RunShellScript`, so whoever controls it would be root on the instance and
 could read every secret. It may only run a Systems Manager document that calls the deploy script with a value matching a
 commit SHA, checked by AWS as well. `latest` is not accepted, because it can point to a different image tomorrow, and the
-actions in the workflows are pinned to commit SHAs for the same reason.
+actions in the workflows are pinned to commit SHAs, and container images to digests, for the same reason.
+Dependabot proposes the updates once a month, and CI tests them like any other change.

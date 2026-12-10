@@ -25,15 +25,22 @@ class FirstAdmin implements ApplicationRunner {
         this.passwords = passwords;
     }
 
-    /** Does nothing if the administrator exists already. Anything else wrong stops the application, not just this. */
+    /**
+     * Creates the administrator once. After that ADMIN_PASSWORD stays the source of truth: when it is rotated, the next
+     * start applies it (tokens issued before keep working until they expire). Anything wrong stops the application.
+     */
     @Override
     public void run(ApplicationArguments args) {
         if (password.length() < 12) {
             throw new IllegalStateException("ADMIN_PASSWORD needs at least 12 characters");
         }
         accounts.create(email, passwords.encode(password), "ADMIN");
-        if (!accounts.byEmail(email).orElseThrow().role().equals("ADMIN")) {
+        Accounts.Account admin = accounts.byEmail(email).orElseThrow();
+        if (!admin.role().equals("ADMIN")) {
             throw new IllegalStateException("ADMIN_EMAIL belongs to a customer; choose another one");
+        }
+        if (!passwords.matches(password, admin.passwordHash())) {
+            accounts.changeAdminPassword(email, passwords.encode(password));
         }
     }
 }

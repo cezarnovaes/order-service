@@ -71,3 +71,74 @@ tests:
               instance: app:9081
             exp_annotations:
               summary: The application does not answer
+
+  - name: a fresh Prometheus with the payment counter at zero stays silent; one contradiction fires
+    interval: 1m
+    input_series:
+      - series: payments_received_total{job="order-service",result="CONFLICT"}
+        values: 0 0 0 0 0 1 1 1
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: GatewayContradictsItself
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: GatewayContradictsItself
+        exp_alerts:
+          - exp_labels:
+              job: order-service
+              result: CONFLICT
+            exp_annotations:
+              summary: The gateway reported one charge in two different ways
+
+  - name: an event in the dead-letter topic alerts at once
+    interval: 1m
+    input_series:
+      - series: events_dead_total{job="order-service"}
+        values: 0 0 0 1 1
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: EventLost
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: EventLost
+        exp_alerts:
+          - exp_labels:
+              job: order-service
+            exp_annotations:
+              summary: An event went to the dead-letter topic, so the report is missing it
+
+  - name: one request in a hundred failing is tolerated; five are not
+    interval: 1m
+    input_series:
+      - series: http_server_requests_seconds_count{job="order-service",status="200"}
+        values: 0+990x20
+      - series: http_server_requests_seconds_count{job="order-service",status="500"}
+        values: 0+10x8 80+50x12
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: TooManyErrors
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: TooManyErrors
+        exp_alerts:
+          - exp_annotations:
+              summary: More than 2% of the requests fail
+
+  - name: a running application with no consumer at all alerts after five minutes
+    interval: 1m
+    input_series:
+      - series: up{job="order-service",instance="app:9081"}
+        values: 1x12
+      - series: kafka_consumer_fetch_manager_records_lag{topic="orders.events",partition="0"}
+        values: 0 0 0 stale # the meter disappears when the consumer stops
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ReportConsumerNotRunning
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ReportConsumerNotRunning
+        exp_alerts:
+          - exp_labels:
+              topic: orders.events
+            exp_annotations:
+              summary: Nothing consumes the order events, so the sales report is frozen

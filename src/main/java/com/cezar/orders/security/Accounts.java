@@ -40,6 +40,14 @@ class Accounts {
                 .update() == 1;
     }
 
+    /** Only ever an administrator's: customers choose their own passwords. */
+    void changeAdminPassword(String email, String passwordHash) {
+        jdbc.sql("update accounts set password_hash = :hash where email = :email and role = 'ADMIN'")
+                .param("email", normalized(email))
+                .param("hash", passwordHash)
+                .update();
+    }
+
     private static String normalized(String email) {
         return email.toLowerCase(Locale.ROOT);
     }

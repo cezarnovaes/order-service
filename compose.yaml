@@ -2,7 +2,7 @@
 # Ports are bound to localhost only.
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:18-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411
     environment:
       POSTGRES_DB: orders
       POSTGRES_USER: orders
@@ -18,7 +18,7 @@ services:
       retries: 20
 
   kafka:
-    image: apache/kafka:4.1.0
+    image: apache/kafka:4.1.0@sha256:bff074a5d0051dbc0bbbcd25b045bb1fe84833ec0d3c7c965d1797dd289ec88f
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -47,6 +47,8 @@ services:
         required: false
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE-demo} # SPRING_PROFILES_ACTIVE= in .env turns the demo off
+      # .env also holds the ports on this computer; inside the container these stay fixed
+      MANAGEMENT_PORT: 9081
       DB_HOST: postgres
       DB_PORT: 5432
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
@@ -61,7 +63,7 @@ services:
 
   # docker compose --profile monitoring up     then open http://localhost:3000
   prometheus:
-    image: prom/prometheus:v3.5.0
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
     profiles: [monitoring]
     ports:
       - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
@@ -70,7 +72,7 @@ services:
       - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
 
   alertmanager:
-    image: prom/alertmanager:v0.28.1
+    image: prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
     profiles: [monitoring]
     ports:
       - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
@@ -78,7 +80,7 @@ services:
       - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
 
   grafana:
-    image: grafana/grafana:12.1.0
+    image: grafana/grafana:12.1.0@sha256:6ac590e7cabc2fbe8d7b8fc1ce9c9f0582177b334e0df9c927ebd9670469440f
     profiles: [monitoring]
     environment: # no login: it only shows charts, and only to this computer
       GF_AUTH_ANONYMOUS_ENABLED: "true"
@@ -96,7 +98,7 @@ services:
 
   # HOT=true docker compose --profile load run --rm k6     (see docs/benchmarks.md)
   k6:
-    image: grafana/k6:2.4.0
+    image: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
     profiles: [load]
     environment:
       HOT: ${HOT:-false}

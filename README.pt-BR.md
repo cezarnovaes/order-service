@@ -73,7 +73,7 @@ Uma aplicação só, dividida por área de negócio. Cada pacote em [`com.cezar.
 área, e [um teste](src/test/java/com/cezar/orders/ArchitectureTest.java) quebra o build se elas passarem a depender umas das
 outras em círculo. Os motivos desta e de outras escolhas estão em [docs/decisions.md](docs/decisions.md).
 
-Um bom lugar para começar a ler: [`PlaceOrder`](src/main/java/com/cezar/orders/order/PlaceOrder.java), umas 100 linhas.
+Um bom lugar para começar a ler: [`PlaceOrder`](src/main/java/com/cezar/orders/order/PlaceOrder.java), umas 120 linhas.
 
 ## Testes
 
@@ -102,10 +102,11 @@ que para de se atualizar. Eles se acumulam em http://localhost:9093; para ser av
 ## Entrega
 
 Para rodar sem os dados de exemplo, coloque no `.env` `SPRING_PROFILES_ACTIVE=` (vazio), `JWT_SECRET` e
-`PAYMENT_WEBHOOK_SECRET` (32 caracteres ou mais), mais `ADMIN_EMAIL` e `ADMIN_PASSWORD` para o primeiro administrador.
+`PAYMENT_WEBHOOK_SECRET` (32 caracteres ou mais), mais `ADMIN_EMAIL` e `ADMIN_PASSWORD` para o primeiro administrador. A
+página em http://localhost:8080 faz parte da demonstração e some com ela; a API e o Swagger continuam.
 
 Todo push na `main` [roda os testes, sobe tudo sem Kafka, faz uma compra, repete com o Kafka parado](.github/workflows/ci.yml),
-e só então publica a imagem que testou. [`infra/`](infra) descreve um ambiente AWS em Terraform, publicado por um
+e só então publica a imagem que testou (no registro de pacotes do repositório, privado até alguém publicar na AWS). [`infra/`](infra) descreve um ambiente AWS em Terraform, publicado por um
 [workflow manual](.github/workflows/deploy.yml) que não guarda chave da AWS e só consegue rodar o script de deploy com um
 SHA de commit. Ele sobe sem os dados e logins de demonstração, a não ser que se peça. É validado na CI, mas nunca foi
 aplicado, porque custa dinheiro.
@@ -116,6 +117,7 @@ aplicado, porque custa dinheiro.
 - Confirmar e-mails e limitar requisições: o cadastro é básico de propósito, e um API gateway faria o resto.
   Um cliente pode ter no máximo dez pedidos não pagos (a demonstração permite mais, para os botões continuarem
   funcionando), mas eles podem segurar muitas unidades, e clientes inventados poderiam segurar mais.
+- Revogar um login: um token vale pelos seus 30 minutos, então uma permissão retirada só vale quando ele expira.
 - Vários depósitos: o estoque é um número por produto, e um produto muito disputado vende uma unidade de cada vez.
 
 ## Licença

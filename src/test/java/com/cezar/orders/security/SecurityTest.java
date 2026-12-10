@@ -185,12 +185,16 @@ class SecurityTest extends IntegrationTest {
     }
 
     @Test
-    void the_first_administrator_is_created_once() {
+    void the_first_administrator_is_created_once_and_follows_a_rotated_password() {
         String email = UUID.randomUUID() + "@example.com";
         new FirstAdmin(email, "first password", accounts, passwords).run(null);
-        new FirstAdmin(email, "other password", accounts, passwords).run(null);
+        new FirstAdmin(email, "first password", accounts, passwords).run(null);
+        assertThat(count("accounts where email = :p", email)).isEqualTo(1);
+
+        new FirstAdmin(email, "rotated password", accounts, passwords).run(null); // secrets_version was raised
         String hash = jdbc.sql("select password_hash from accounts where email = :e and role = 'ADMIN'").param("e", email).query(String.class).single();
-        assertThat(passwords.matches("first password", hash)).isTrue();
+        assertThat(passwords.matches("rotated password", hash)).isTrue();
+        assertThat(passwords.matches("first password", hash)).isFalse();
     }
 
     @Test

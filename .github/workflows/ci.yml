@@ -50,8 +50,8 @@ jobs:
       - name: Check the monitoring configuration and unit-test the alert rules
         working-directory: monitoring
         run: |
-          docker run --rm -v "$PWD:/m:ro" -w /m --entrypoint sh prom/prometheus:v3.5.0 -c 'promtool check rules alerts.yml && promtool test rules alerts.test.yml'
-          docker run --rm -v "$PWD:/m:ro" --entrypoint amtool prom/alertmanager:v0.28.1 check-config /m/alertmanager.yml
+          docker run --rm -v "$PWD:/m:ro" -w /m --entrypoint sh prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 -c 'promtool check rules alerts.yml && promtool test rules alerts.test.yml'
+          docker run --rm -v "$PWD:/m:ro" --entrypoint amtool prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba check-config /m/alertmanager.yml
 
   stack:
     name: Run the real stack, then publish it
@@ -64,6 +64,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The promise of the outbox: no Kafka, no problem. Neither while starting...
+      # Other ports than the defaults, set the way the README tells a reader to
+      - name: Use other ports, through .env
+        run: printf 'APP_PORT=8090\nMANAGEMENT_PORT=9091\nDB_PORT=5434\nKAFKA_PORT=9094\nPROMETHEUS_PORT=9095\nALERTMANAGER_PORT=9096\nGRAFANA_PORT=3001\n' > .env
       - name: Start without Kafka
         run: |
           docker compose up --detach --wait postgres
@@ -80,8 +83,18 @@ jobs:
           ( sleep 10; docker compose start kafka ) &
           scripts/smoke-test.sh
           wait
+      - name: Start the monitoring and expect a healthy target and no alert
+        run: |
+          docker compose --profile monitoring up --detach --wait prometheus alertmanager grafana
+          for _ in $(seq 30); do
+            curl -fsS localhost:9095/api/v1/targets | jq -e '.data.activeTargets[0].health == "up"' >/dev/null && break
+            sleep 2
+          done
+          curl -fsS localhost:9095/api/v1/targets | jq -e '.data.activeTargets[0].health == "up"'
+          sleep 20 # a few rule evaluations
+          curl -fsS localhost:9095/api/v1/alerts | jq -e '.data.alerts | map(select(.state == "firing")) | length == 0'
       - if: failure()
-        run: docker compose logs --tail 200
+        run: docker compose --profile monitoring logs --tail 200
       - name: Publish the image that was just tested
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
