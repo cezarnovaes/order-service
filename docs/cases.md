@@ -95,7 +95,16 @@ and a [relay](../src/main/java/com/cezar/orders/outbox/OutboxRelay.java) moves r
   not the message. A message that cannot be read, a value the database rejects, or a bug nobody foresaw goes to a
   dead-letter topic, where an alert sees it: retrying a bug for ever would stop a whole partition behind one message. The
   topic keeps them 30 days; once the cause is fixed, [`scripts/replay-dead-letters.sh`](../scripts/replay-dead-letters.sh)
-  sends them through again, and the consumer drops any it had already counted. For the lag, [an alert](../monitoring/alerts.yml) fires when the report has not caught up once in five minutes.
+  sends them through again, and the consumer drops any it had already counted.
+- **An event that can never be sent.** Too big for Kafka, say. The relay never gives up on it, so it holds back its
+  order's later events and keeps the lag alert firing, and an outage the next day would raise nothing new. Once
+  someone has looked, it is parked, which lets the rest go on and moves it to an alert of its own (`EventsParked`):
+  ```sql
+  update outbox set parked_at = now() where id = 123;                                    -- set aside
+  update outbox set parked_at = null, attempts = 0, next_attempt_at = now() where id = 123; -- send again once fixed
+  delete from outbox where id = 123;                                                      -- give up: the report misses it
+  ```
+  Parking lets that order's later events overtake it; the consumer copes, because it only counts payments, once each. For the lag, [an alert](../monitoring/alerts.yml) fires when the report has not caught up once in five minutes.
 
 **The cost:** up to half a second of delay, and a database transaction that stays open while Kafka confirms.
 
