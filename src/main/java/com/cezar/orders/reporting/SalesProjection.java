@@ -10,8 +10,6 @@ import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.dao.CannotAcquireLockException;
-import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -50,16 +48,8 @@ class SalesProjection {
         if (sale == null) {
             return;
         }
-        try {
-            transaction.executeWithoutResult(status -> count(sale));
-        } catch (UncategorizedSQLException e) {
-            // Spring does not recognise PostgreSQL's lock timeout. A busy row is an outage to wait out, and only those
-            // are retried (KafkaConfig): left uncategorized, this sale would go to the dead-letter topic
-            if (e.getSQLException() != null && "55P03".equals(e.getSQLException().getSQLState())) {
-                throw new CannotAcquireLockException(e.getMessage(), e);
-            }
-            throw e;
-        }
+        // A lock or statement timeout surfaces as a DataAccessException, which KafkaConfig retries
+        transaction.executeWithoutResult(status -> count(sale));
     }
 
     private void count(Sale sale) {

@@ -138,7 +138,8 @@ class OrderExpiryTest extends IntegrationTest {
     /**
      * The two tests above, without choreography. Left alone the job always won, so the side that starts a few
      * milliseconds late alternates. Whoever wins, the deadline decides: a late payment is refused, the stock comes back
-     * once, and the answer is the same in every round.
+     * once, and the answer is the same in every round. The order is already overdue, so the payment is refused with or
+     * without the row lock; that the lock makes one side wait is proved by the choreographed tests above.
      */
     @Test
     void payment_racing_expiry_ends_the_same_way_whoever_wins() throws Exception {
@@ -169,11 +170,12 @@ class OrderExpiryTest extends IntegrationTest {
     }
 
     /**
-     * Charged one second before the deadline, delivered one second before the grace ends, while the job runs. The job
-     * must not take the order in between, whichever starts first.
+     * Charged one second before the deadline, delivered one second before the grace ends, while the job runs. Not a
+     * race for the lock: a second before the grace ends the job must not select the order at all, so this checks that
+     * the job and the payment draw the line at the same instant, whichever starts first.
      */
     @Test
-    void a_payment_made_in_time_is_applied_even_racing_the_job_at_the_end_of_the_grace() throws Exception {
+    void a_payment_made_in_time_is_applied_while_the_job_runs_at_the_end_of_the_grace() throws Exception {
         for (int round = 0; round < 6; round++) {
             long product = newProduct("10.00", 1);
             Order order = orderOf(product);
@@ -211,6 +213,8 @@ class OrderExpiryTest extends IntegrationTest {
         assertThat(payments.record(chargeFor(order, chargedAt))).isEqualTo(PaymentService.Result.APPLIED);
         assertThat(statusOf(order)).isEqualTo(PAID);
         assertThat(stockOf(product)).isZero();
+        // Paid when charged, not when we heard of it: near midnight the report and the settlement file agree on the day
+        assertThat(lifecycle.get(order.getId(), ADMIN).getPaidAt()).isEqualTo(chargedAt.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
     }
 
     @Test
