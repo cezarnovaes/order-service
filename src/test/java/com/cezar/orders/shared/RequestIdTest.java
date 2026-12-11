@@ -52,4 +52,17 @@ class RequestIdTest extends IntegrationTest {
         assertThat(output.getAll().lines().filter(line -> line.contains("needs review")))
                 .anyMatch(line -> line.contains("[trace-me-123]"));
     }
+
+    /** A refused request is a failure to follow too, a forged webhook above all. */
+    @Test
+    void a_refused_webhook_or_sign_in_leaves_a_line_with_its_id(CapturedOutput output) throws Exception {
+        mvc.perform(post("/api/v1/webhooks/payments").contentType(APPLICATION_JSON).content("{}")
+                .header("X-Signature", "t=1,v1=forged").header("X-Request-Id", "forged-77"));
+        mvc.perform(post("/api/v1/auth/token").contentType(APPLICATION_JSON)
+                .content("{\"email\":\"nobody@example.com\",\"password\":\"wrong password\"}").header("X-Request-Id", "guess-78"));
+
+        assertThat(output.getAll().lines()).anyMatch(line -> line.contains("[forged-77]") && line.contains("signature does not match"));
+        assertThat(output.getAll().lines()).anyMatch(line -> line.contains("[guess-78]") && line.contains("Sign-in refused"))
+                .noneMatch(line -> line.contains("nobody@example.com"));
+    }
 }

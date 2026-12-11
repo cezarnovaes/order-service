@@ -61,14 +61,17 @@ An unpaid order holds stock, so it is cancelled after 30 minutes. A payment can 
 Payment, cancellation and expiry all lock the order row first, so one of them wins and the other sees the result.
 The deadline decides, not the race. It is judged by when the gateway charged the customer, which it signs, so a payment
 made in time still counts if our side was down when it first arrived; it has five minutes to get through, and the job
-waits that long before cancelling. A payment charged too late, or arriving after those five minutes, is refused and
-cancels the order itself if the job has not got there yet. Whichever instance runs first, the answer is the same.
+waits that long before cancelling. A payment charged too late, or arriving after those five minutes, is refused
+(`TOO_LATE`) and the order is left for the job to cancel. Cancelling returns stock, which can fail, and the money has to
+be recorded even then. Whichever instance runs first, the answer is the same, provided the instances' clocks agree to
+within seconds (NTP); the grace is minutes, so a small skew decides nothing but the last second.
 
 If the payment loses, the customer **was still charged**. Answering the webhook with an error makes the gateway retry for
 days while nobody knows. So [`PaymentService`](../src/main/java/com/cezar/orders/payment/PaymentService.java) accepts
-every authentic payment and records what it could not apply: cancelled order, wrong amount, paid twice, unknown order. A charge reported a second
+every authentic payment and records what it could not apply: cancelled order, too late, wrong amount, paid twice, unknown order. A charge reported a second
 time for another order or amount is not a duplicate but a contradiction: it is logged as an error, and an alert watches for it.
 `GET /api/v1/payments/review` lists them, and `POST /api/v1/payments/{id}/resolve` records who dealt with one and how.
+One left there for three days sets off an alert.
 
 The expiry job uses `FOR UPDATE SKIP LOCKED`: several instances share the work, and an order being paid right now is skipped.
 
@@ -87,9 +90,12 @@ and a [relay](../src/main/java/com/cezar/orders/outbox/OutboxRelay.java) moves r
   does both later, when Kafka answers.
 - **Duplicates.** Dying between Kafka's confirmation and the commit sends an event again. The consumer stores the ids it
   has handled, in the transaction that uses them.
-- **Poison.** Only a database outage (down, busy or locked) is retried, without limit rather than skipped, so a stuck
-  consumer shows up as lag. Anything else, foreseen or not, goes to a dead-letter topic, where an alert sees it: retrying
-  a bug for ever would stop a whole partition behind one message. For the lag, [an alert](../monitoring/alerts.yml) fires when the report has not caught up once in five minutes.
+- **Poison.** A database error is retried, without limit rather than skipped, so a stuck consumer shows up as lag:
+  down, busy, locked, but also a table missing in the middle of a deploy or a permission lost, which are about our side,
+  not the message. A message that cannot be read, a value the database rejects, or a bug nobody foresaw goes to a
+  dead-letter topic, where an alert sees it: retrying a bug for ever would stop a whole partition behind one message. The
+  topic keeps them 30 days; once the cause is fixed, [`scripts/replay-dead-letters.sh`](../scripts/replay-dead-letters.sh)
+  sends them through again, and the consumer drops any it had already counted. For the lag, [an alert](../monitoring/alerts.yml) fires when the report has not caught up once in five minutes.
 
 **The cost:** up to half a second of delay, and a database transaction that stays open while Kafka confirms.
 
@@ -99,7 +105,7 @@ All the tests were green, and then the load test left the report minutes behind.
 
 1. **The relay stood still for almost a minute.** Its query asked for "the oldest event of each order" with a subquery. The
    outbox is nearly always empty, so PostgreSQL planned for zero rows, and with 10,000 waiting it compared every event with
-   every other one. The query now has no subquery per row. Delay between an order and its event in Kafka, at worst: **60 s
+   every other one. The query now has no correlated subquery, run once per row. Delay between an order and its event in Kafka, at worst: **60 s
    before, 1.1 s after**.
 2. **The consumer could not keep up.** I had configured it to confirm every message, thinking that safer. Thread dumps showed
    it always in the same place: confirming one message to Kafka and waiting for the answer, on one thread. It now confirms
@@ -125,7 +131,7 @@ Best sellers of the year, from 1 million orders and 2 million lines:
 | **Reading the projection** | **4 ms** | **22 ms** |
 
 That is a shop that sells 200 products again and again: the projection shrinks 27 order lines into one row. The demo's real
-shop has about 4,600 products, and most sell a few times a day, so there are only 1.7 lines per row. There the whole report
+shop has about 4,600 products, and most sell a few times a day, so there are only about 1.8 lines per row. There the whole report
 endpoint gains much less:
 
 | Real sales, whole report | 30 days | 365 days |

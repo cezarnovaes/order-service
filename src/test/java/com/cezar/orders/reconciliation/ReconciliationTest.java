@@ -168,6 +168,24 @@ class ReconciliationTest extends IntegrationTest {
         assertThat(upload.get(10, TimeUnit.SECONDS).lines()).isEqualTo(1);
     }
 
+    /** Uploads queue in memory, so at most one per instance holds a connection while waiting for the database lock. */
+    @Test
+    void uploads_waiting_their_turn_do_not_hold_connections() throws Exception {
+        byte[] file = file("queued,1.00");
+        List<CompletableFuture<ReconciliationService.Run>> uploads = transaction.execute(status -> {
+            jdbc.sql("select pg_advisory_xact_lock(7301003)").query(row -> { }); // another instance's upload
+            var started = IntStream.range(0, 5).mapToObj(n -> CompletableFuture.supplyAsync(() -> service.reconcile(from, to, file))).toList();
+            pause(Duration.ofSeconds(2));
+            long waitingInDatabase = jdbc.sql("select count(*) from pg_locks where locktype = 'advisory' and objid = 7301003 and not granted")
+                    .query(Long.class).single();
+            assertThat(waitingInDatabase).isEqualTo(1);
+            return started;
+        });
+        for (var upload : uploads) {
+            assertThat(upload.get(30, TimeUnit.SECONDS).lines()).isEqualTo(1);
+        }
+    }
+
     private static void pause(Duration time) {
         try {
             Thread.sleep(time);

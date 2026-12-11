@@ -96,7 +96,7 @@ class OrderExpiryTest extends IntegrationTest {
                 .param("id", order.getId()).update(); // other tests' leftovers would only take time
 
         transaction.executeWithoutResult(status -> {
-            // too late, so the payment cancels the order itself, holding its lock until the commit
+            // too late: the payment is kept for refund, holding the order's lock until the commit
             assertThat(payments.record(chargeFor(order))).isEqualTo(PaymentService.Result.REVIEW);
             // the job must step around it instead of waiting
             assertThat(CompletableFuture.runAsync(job::run)).succeedsWithin(Duration.ofSeconds(3));
@@ -159,6 +159,7 @@ class OrderExpiryTest extends IntegrationTest {
                 return null;
             };
             var attempts = race(List.of(pay, expire));
+            job.run(); // if the payment held the lock, the job stepped around the order; the next run cancels it
 
             assertThat(attempts).allMatch(Attempt::succeeded);
             assertThat(attempts.getFirst().value()).isEqualTo(PaymentService.Result.REVIEW);
@@ -167,21 +168,35 @@ class OrderExpiryTest extends IntegrationTest {
         }
     }
 
+    /**
+     * Charged one second before the deadline, delivered one second before the grace ends, while the job runs. The job
+     * must not take the order in between, whichever starts first.
+     */
     @Test
-    void a_payment_one_second_before_the_deadline_is_applied_even_racing_the_job() throws Exception {
-        long product = newProduct("10.00", 1);
-        Order order = orderOf(product);
-        clock.advance(Duration.ofMinutes(30).minusSeconds(1));
+    void a_payment_made_in_time_is_applied_even_racing_the_job_at_the_end_of_the_grace() throws Exception {
+        for (int round = 0; round < 6; round++) {
+            long product = newProduct("10.00", 1);
+            Order order = orderOf(product);
+            Instant chargedAt = order.getExpiresAt().minusSeconds(1);
+            clock.advance(WINDOW_AND_GRACE.minusSeconds(1));
+            long payLate = round % 2 == 0 ? 50 : 0;
+            long expireLate = round % 2 == 0 ? 0 : 50;
 
-        var attempts = race(List.<Callable<PaymentService.Result>>of(() -> payments.record(chargeFor(order)), () -> {
-            job.run();
-            return null;
-        }));
+            var attempts = race(List.<Callable<PaymentService.Result>>of(() -> {
+                Thread.sleep(payLate);
+                return payments.record(chargeFor(order, chargedAt));
+            }, () -> {
+                Thread.sleep(expireLate);
+                job.run();
+                return null;
+            }));
 
-        assertThat(attempts).allMatch(Attempt::succeeded);
-        assertThat(attempts.getFirst().value()).isEqualTo(PaymentService.Result.APPLIED);
-        assertThat(statusOf(order)).isEqualTo(PAID);
-        assertThat(stockOf(product)).isZero();
+            assertThat(attempts).allMatch(Attempt::succeeded);
+            assertThat(attempts.getFirst().value()).isEqualTo(PaymentService.Result.APPLIED);
+            assertThat(statusOf(order)).isEqualTo(PAID);
+            assertThat(stockOf(product)).isZero();
+            clock.reset();
+        }
     }
 
     /** Our side was down at 29:50; the gateway's retry arrives after the deadline. The customer paid in time. */
@@ -206,22 +221,48 @@ class OrderExpiryTest extends IntegrationTest {
         clock.advance(WINDOW_AND_GRACE.plusSeconds(1));
 
         assertThat(payments.record(chargeFor(order, chargedAt))).isEqualTo(PaymentService.Result.REVIEW);
+        assertThat(reasonFor(order)).isEqualTo("TOO_LATE");
+        job.run();
         assertThat(statusOf(order)).isEqualTo(CANCELLED);
         assertThat(stockOf(product)).isEqualTo(1);
     }
 
-    /** No job ran, and could not have yet: the payment alone notices it was charged after the deadline. */
+    /** Charged at the deadline, within the grace: refused at once, and the order is cancelled when the grace ends. */
     @Test
-    void a_payment_after_the_deadline_cancels_the_order_even_before_the_job_runs() {
+    void a_payment_charged_after_the_deadline_is_kept_for_refund_and_the_job_cancels_the_order() {
         long product = newProduct("10.00", 1);
         Order order = orderOf(product);
         clock.advance(Duration.ofMinutes(30));
 
         assertThat(payments.record(chargeFor(order))).isEqualTo(PaymentService.Result.REVIEW);
+        assertThat(reasonFor(order)).isEqualTo("TOO_LATE");
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.PENDING_PAYMENT);
+
+        clock.advance(Duration.ofMinutes(5));
+        job.run();
         assertThat(statusOf(order)).isEqualTo(CANCELLED);
         assertThat(stockOf(product)).isEqualTo(1);
-        assertThat(jdbc.sql("select review_reason from payments where order_id = :id").param("id", order.getId())
-                .query(String.class).single()).isEqualTo("ORDER_CANCELLED");
+    }
+
+    /** Cancelling returns stock and can fail; the customer's money must be recorded all the same. */
+    @Test
+    void a_late_payment_is_recorded_even_when_its_order_cannot_be_cancelled() {
+        long product = newProduct("10.00", 1);
+        Order order = orderOf(product);
+        clock.advance(Duration.ofMinutes(31));
+        jdbc.sql("update products set stock = 2147483647 where id = :id").param("id", product).update(); // giving back overflows
+
+        assertThat(payments.record(chargeFor(order))).isEqualTo(PaymentService.Result.REVIEW);
+        assertThat(reasonFor(order)).isEqualTo("TOO_LATE");
+
+        // Left as it is, this order could never be cancelled, and the overdue gauge other tests read would never be zero
+        jdbc.sql("update products set stock = 0 where id = :id").param("id", product).update();
+        lifecycle.cancel(order.getId(), ADMIN);
+    }
+
+    private String reasonFor(Order order) {
+        return jdbc.sql("select review_reason from payments where order_id = :id").param("id", order.getId())
+                .query(String.class).single();
     }
 
     @Test

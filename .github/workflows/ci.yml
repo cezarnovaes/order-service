@@ -24,6 +24,9 @@ jobs:
           distribution: temurin
           java-version: 25
           cache: maven
+      # One failed download of Maven once turned main red for nothing: try three times before giving up
+      - name: Fetch Maven
+        run: for attempt in 1 2 3; do ./mvnw -B -q --version && exit 0; sleep 15; done; exit 1
       # Testcontainers starts a real PostgreSQL and Kafka on the runner's Docker
       - run: ./mvnw -B verify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

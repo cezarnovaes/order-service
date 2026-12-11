@@ -9,6 +9,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -46,6 +49,11 @@ class ReconciliationService {
     private final JdbcClient jdbc;
     private final JdbcTemplate batch;
     private final TransactionTemplate transaction;
+    /**
+     * Uploads wait their turn here, in memory, before taking a connection: twenty uploads waiting on the database lock
+     * would hold the whole pool, and the shop with it. Across instances the database lock below still decides.
+     */
+    private final Semaphore oneAtATime = new Semaphore(1, true);
 
     ReconciliationService(JdbcClient jdbc, JdbcTemplate batch, TransactionTemplate transaction) {
         this.jdbc = jdbc;
@@ -60,7 +68,23 @@ class ReconciliationService {
     Run reconcile(Instant from, Instant to, byte[] content) {
         List<SettlementFile.Line> lines = SettlementFile.parse(content); // before a connection is taken from the pool
         String checksum = Hashing.sha256(content);
-        return transaction.execute(status -> reconcile(from, to, checksum, lines));
+        try {
+            if (!oneAtATime.tryAcquire(2, TimeUnit.MINUTES)) {
+                throw busy();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw busy();
+        }
+        try {
+            return transaction.execute(status -> reconcile(from, to, checksum, lines));
+        } finally {
+            oneAtATime.release();
+        }
+    }
+
+    private static DomainException busy() {
+        return new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "BUSY", "Other settlement files are being reconciled; try again");
     }
 
     private Run reconcile(Instant from, Instant to, String checksum, List<SettlementFile.Line> lines) {

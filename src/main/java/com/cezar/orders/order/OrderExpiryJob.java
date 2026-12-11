@@ -1,5 +1,6 @@
 package com.cezar.orders.order;
 
+import com.cezar.orders.shared.BatchedDelete;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.Timestamp;
@@ -69,6 +70,6 @@ public class OrderExpiryJob {
     /** No client retries a checkout a month later. */
     @Scheduled(cron = "0 45 3 * * *")
     void forgetOldKeys() {
-        jdbc.sql("delete from order_requests where created_at < now() - interval '30 days'").update();
+        BatchedDelete.olderThan(jdbc, "order_requests", "created_at", Duration.ofDays(30));
     }
 }

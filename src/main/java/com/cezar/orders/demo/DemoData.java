@@ -27,7 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 class DemoData implements SmartInitializingSingleton {
 
     private static final Logger log = LoggerFactory.getLogger(DemoData.class);
-    private static final String PASSWORD = "demo1234";
+    static final String PASSWORD = "demo1234";
+    static final java.util.List<String> LOGINS = java.util.List.of("admin@example.com", "ana@example.com", "bruno@example.com");
 
     private final JdbcTemplate jdbc;
     private final PasswordEncoder passwords;

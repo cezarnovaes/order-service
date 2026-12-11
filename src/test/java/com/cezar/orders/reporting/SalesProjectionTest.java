@@ -192,25 +192,35 @@ class SalesProjectionTest extends IntegrationTest {
     }
 
     /**
-     * The test above covers the errors we know about. This one is an error nobody foresaw, a bug: retrying it would
-     * block the partition for ever, so it goes to the dead-letter topic, while a database outage is retried.
+     * The test above covers the errors a message can cause. Here, every kind of failure the listener can meet: our
+     * side failing is retried, whatever form it takes; the message, or a bug nobody foresaw, is set aside.
      */
     @Test
-    void only_an_outage_is_retried_and_any_other_error_is_set_aside() {
-        var record = new ConsumerRecord<>("orders.events", 0, 0L, "k", "{}");
+    void trouble_on_our_side_is_retried_and_trouble_with_the_message_is_set_aside() {
         var container = listeners.getListenerContainers().iterator().next();
-        double dead = metrics.counter("events.dead").count();
+        var sqlState = (java.util.function.Function<String, java.sql.SQLException>) state -> new java.sql.SQLException("x", state);
+        Map<RuntimeException, Boolean> setAsideFor = new java.util.LinkedHashMap<>();
+        setAsideFor.put(new CannotAcquireLockException("row locked"), false);
+        setAsideFor.put(new org.springframework.dao.DataAccessResourceFailureException("database down"), false);
+        setAsideFor.put(new org.springframework.transaction.CannotCreateTransactionException("no connection"), false);
+        setAsideFor.put(new org.springframework.dao.QueryTimeoutException("statement timeout"), false);
+        setAsideFor.put(new org.springframework.jdbc.BadSqlGrammarException("table missing mid-deploy", "x", sqlState.apply("42P01")), false);
+        setAsideFor.put(new org.springframework.dao.PermissionDeniedDataAccessException("grant lost", null), false);
+        setAsideFor.put(new org.springframework.jdbc.UncategorizedSQLException("read-only after failover", "x", sqlState.apply("25006")), false);
+        setAsideFor.put(new com.cezar.orders.messaging.MalformedEventException(new IllegalArgumentException("unreadable")), true);
+        setAsideFor.put(new DataIntegrityViolationException("value the database rejects"), true);
+        setAsideFor.put(new org.springframework.dao.DuplicateKeyException("constraint"), true);
+        setAsideFor.put(new IllegalStateException("a bug nobody foresaw"), true);
 
-        boolean setAside = errors.handleOne(new ListenerExecutionFailedException("bug", new IllegalStateException("unforeseen")),
-                record, mock(Consumer.class), container);
-        assertThat(setAside).isTrue();
-        assertThat(metrics.counter("events.dead").count()).isEqualTo(dead + 1);
-
-        var otherRecord = new ConsumerRecord<>("orders.events", 0, 1L, "k", "{}");
-        boolean retried = !errors.handleOne(new ListenerExecutionFailedException("outage", new CannotAcquireLockException("locked")),
-                otherRecord, mock(Consumer.class), container);
-        assertThat(retried).isTrue();
-        assertThat(metrics.counter("events.dead").count()).isEqualTo(dead + 1);
+        long offset = 1_000;
+        for (var entry : setAsideFor.entrySet()) {
+            double dead = metrics.counter("events.dead").count();
+            var record = new ConsumerRecord<>("orders.events", 0, offset++, "k", "{}");
+            boolean setAside = errors.handleOne(new ListenerExecutionFailedException("failed", entry.getKey()),
+                    record, mock(Consumer.class), container);
+            assertThat(setAside).as(entry.getKey().getMessage()).isEqualTo(entry.getValue());
+            assertThat(metrics.counter("events.dead").count()).as(entry.getKey().getMessage()).isEqualTo(dead + (setAside ? 1 : 0));
+        }
     }
 
     /** The consumer forgets handled events after 30 days, which is only safe if Kafka forgets them sooner. */
@@ -222,6 +232,11 @@ class SalesProjectionTest extends IntegrationTest {
             assertThat(Duration.ofMillis(Long.parseLong(retention.value()))).isEqualTo(Duration.ofDays(7)).isLessThan(Duration.ofDays(30));
             // set on the topic itself: the broker default happens to be a week too, but it is not ours to rely on
             assertThat(retention.source()).isEqualTo(ConfigEntry.ConfigSource.DYNAMIC_TOPIC_CONFIG);
+
+            // Dead letters wait for a fix and a replay: kept a month, which the consumer still remembers
+            var deadLetters = new ConfigResource(ConfigResource.Type.TOPIC, "orders.events-dlt");
+            var kept = admin.describeConfigs(List.of(deadLetters)).all().get().get(deadLetters).get("retention.ms");
+            assertThat(Duration.ofMillis(Long.parseLong(kept.value()))).isEqualTo(Duration.ofDays(30));
         }
     }
 

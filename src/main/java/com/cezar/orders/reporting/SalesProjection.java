@@ -1,7 +1,9 @@
 package com.cezar.orders.reporting;
 
 import com.cezar.orders.messaging.MalformedEventException;
+import com.cezar.orders.shared.BatchedDelete;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -88,7 +90,7 @@ class SalesProjection {
     /** The topic keeps messages for a week (KafkaConfig.RETENTION), so nothing this old can be delivered again. */
     @Scheduled(cron = "0 30 3 * * *")
     void forgetOldEvents() {
-        jdbc.sql("delete from processed_events where processed_at < now() - interval '30 days'").update();
+        BatchedDelete.olderThan(jdbc, "processed_events", "processed_at", Duration.ofDays(30));
     }
 
     /** @return null for event types this projection does not care about */

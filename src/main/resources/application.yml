@@ -22,6 +22,13 @@ spring:
       # Flyway's default lock is held by a transaction, and CREATE INDEX CONCURRENTLY waits for every open transaction:
       # it would wait for Flyway itself, forever
       transactional-lock: false
+    # Without the pool's settings Flyway would have no lock timeout at all, and a blocking change such as ALTER TABLE
+    # would wait behind a long transaction while every request on that table queues behind it. With one, the migration
+    # fails, the application does not start, and the old version keeps serving until the next attempt. Only the
+    # CONCURRENTLY files lift it, because waiting is what they are made for.
+    init-sqls: SET lock_timeout = '${app.migration.lock-timeout}'
+    placeholders:
+      migration_lock_timeout: ${app.migration.lock-timeout}
   jpa:
     open-in-view: false
     hibernate:
@@ -93,6 +100,10 @@ springdoc:
     path: /swagger-ui.html
 
 app:
+  migration:
+    lock-timeout: 10s
+    # After a migration failed halfway and its cause is fixed: start once with APP_MIGRATION_REPAIR_FIRST=true
+    repair-first: false
   jwt:
     secret: ${JWT_SECRET:}
     ttl: 30m

@@ -59,15 +59,24 @@ of 5,000 rows each (`Benchmarks#cleanup_indexes`), finding the oldest five days:
 | Fresh table, in time order | 258 of 811 pages | 207 of 811 pages |
 | After 45 nightly cleanups | 813 of 811 pages (all of it) | 208 of 811 pages |
 
-The fifth migration replaces them with B-trees. Results were never wrong, only slow; the lesson is to benchmark the
+The fifth and sixth migrations replace them with B-trees, and the seventh drops them. Results were never wrong, only slow; the lesson is to benchmark the
 table as it will be after months of the workload, not as it is on the first day. Both migrations build with
 `CONCURRENTLY`, which does not block writes, so they are safe on a large live table. The indexes of the third migration
 were not: they went in while those tables were still empty.
 
-The build waits for every transaction already using the table, so Flyway gets connections of its own, without the
-pool's 5-second lock timeout (`spring.flyway.user` in application.yml). If a build fails anyway, Flyway marks the migration
-as failed and may leave one index INVALID: drop the indexes that migration creates, run `flyway repair`, and start again.
-The comment inside the migration says less, but an applied migration cannot be edited without changing its checksum.
+### Migrations: a lock timeout by default, and safe to run twice
+Flyway gets connections of its own (`spring.flyway.user`), with a lock timeout of 10 seconds instead of the pool's 5. An
+`ALTER TABLE` stuck behind a long transaction would otherwise wait, and every request on that table would queue behind
+it; with the timeout the migration fails, the new version does not start, and the old one keeps serving. Only the files
+that build or drop an index `CONCURRENTLY` lift it, because waiting for old transactions is what they are made for.
+
+#### When a migration fails halfway
+Those files cannot run in a transaction, so a failure leaves whatever was done. Each one builds a single index and drops
+it first, so a run cut short (a health check killing the deploy) simply builds it again on the next start. A statement
+that failed is also recorded as failed, and Flyway refuses to start until that record goes: fix the cause, then start
+once with `APP_MIGRATION_REPAIR_FIRST=true` (`MigrationTest` stages both cases). The fourth migration predates this
+rule: it builds two indexes and its comment's advice, drop the index and restart, is not enough. Its indexes are gone
+since the seventh, and an applied migration cannot be edited without changing its checksum.
 
 ### Real databases in tests
 H2 has neither `SKIP LOCKED` behaviour nor partial indexes nor advisory locks like PostgreSQL's, so a green test there
