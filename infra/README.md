@@ -12,8 +12,10 @@ never applied, so expect to fix something the first time.
 
 ```bash
 terraform init
-terraform apply -var alert_email=you@example.com
+GITHUB_TOKEN=$(gh auth token) terraform apply -var alert_email=you@example.com
 ```
+
+The GitHub token is for [github.tf](github.tf), which sets up the repository's side of the deploy (below).
 
 Then copy the three `AWS_*` outputs into the repository variables (Settings, Secrets and variables, Actions, Variables),
 make the image public in the repository's Packages, and run the *Deploy to AWS* workflow. `terraform destroy` removes everything.
@@ -33,7 +35,12 @@ parameter `/order-service/ADMIN_PASSWORD` (Systems Manager, Parameter Store, sho
 someone instead, apply with `-var public_demo=true`: that brings the sample data, and also its public logins and a
 page that signs payments, so anyone can mark orders as paid. Never with real customers.
 
-Deploys take a full commit SHA from `main`, never `latest`. The workflow checks with GitHub that the commit is on `main`,
-and runs only from `main`: the `demo` environment allows no other branch, so a branch with an edited workflow cannot
-deploy, and `main` only takes changes whose CI passed. On AWS the workflow can only run the deploy script, through the
-`order-service-deploy` document, which rejects anything that does not look like a SHA.
+Deploys take a full commit SHA from `main`, never `latest`, and three checks stand between a branch and the server:
+- AWS trusts only `deploy.yml` as it is on `main`, running in the `demo` environment. GitHub's token names the workflow
+  file and its branch because [github.tf](github.tf) asks it to, and the same file lets the `demo` environment run only
+  from `main`, which only takes changes whose CI passed. A branch with an edited workflow gets no AWS access.
+- The workflow checks with GitHub that the commit is on `main`, then that CI on `main` built and attested the image for
+  that commit (`gh attestation verify`). A tag can be overwritten by anything allowed to push to the registry; a signed
+  attestation cannot.
+- The instance pulls the image by that digest, so it gets exactly the attested image. On AWS the workflow can only run
+  the deploy script, through the `order-service-deploy` document, which rejects anything that does not look like a digest.

@@ -153,6 +153,23 @@ class PaymentTest extends IntegrationTest {
                 .andExpect(content().string(Matchers.not(Matchers.containsString(orphan.gatewayReference()))));
     }
 
+    @Autowired
+    PaymentReview review;
+
+    /** What the PaymentsAwaitingReview alert watches. Other tests add fresh items, so only the old one is measured. */
+    @Test
+    void money_left_in_the_review_list_shows_how_long_it_has_waited() {
+        PaymentEvent forgotten = charge(UUID.randomUUID(), "12.00");
+        payments.record(forgotten);
+        jdbc.sql("update payments set received_at = now() - interval '3 days' where event_id = :id").param("id", forgotten.eventId()).update();
+        payments.record(charge(UUID.randomUUID(), "13.00")); // a newer one must not hide it
+        assertThat(review.oldestOpenSeconds()).isGreaterThan(Duration.ofDays(2).toSeconds());
+
+        long id = jdbc.sql("select id from payments where event_id = :id").param("id", forgotten.eventId()).query(Long.class).single();
+        review.resolve(id, newAccount("ADMIN", "unused"), "refunded");
+        assertThat(review.oldestOpenSeconds()).isLessThan(Duration.ofDays(1).toSeconds());
+    }
+
     @Test
     void the_review_list_comes_in_pages() throws Exception {
         payments.record(charge(UUID.randomUUID(), "1.00"));

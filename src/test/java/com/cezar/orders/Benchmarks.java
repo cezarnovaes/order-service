@@ -46,7 +46,7 @@ class Benchmarks {
         config.setMaximumPoolSize(20);
         pool = new HikariDataSource(config);
         // Same setting as spring.flyway.postgresql.transactional-lock in application.yml: with the default lock, Flyway holds
-        // a transaction open and V4 (CREATE INDEX CONCURRENTLY) waits for it forever
+        // a transaction open and V4/V5 (CREATE INDEX CONCURRENTLY) wait for it forever
         Flyway.configure().dataSource(pool)
                 .configuration(Map.of("flyway.postgresql.transactional.lock", "false"))
                 .load().migrate();
@@ -210,16 +210,53 @@ class Benchmarks {
 
     // ---- The cleanup indexes (docs/decisions.md) ------------------------------------------------
 
+    /**
+     * The tables the nightly cleanups delete from: 30 days kept, the oldest day deleted each night. A fresh table is in
+     * perfect time order, which flatters BRIN; once vacuumed pages are reused, it is not. Same data, one table per index.
+     */
     @Test
     void cleanup_indexes() {
-        jdbc.execute("create table bench_log (id bigint, at timestamptz)");
-        jdbc.update("insert into bench_log select n, now() - interval '400 days' + n * interval '30 seconds' from generate_series(1, 1000000) n");
-        jdbc.execute("create index bench_log_btree on bench_log (at)");
-        jdbc.execute("create index bench_log_brin on bench_log using brin (at)");
-        System.out.println("BENCH | a million rows in time order: BRIN " + size("bench_log_brin") + ", B-tree " + size("bench_log_btree"));
-        jdbc.execute("drop index bench_log_btree");
-        jdbc.execute("vacuum analyze bench_log");
-        report("old rows found with BRIN alone", "select count(*) from bench_log where at < now() - interval '370 days'");
+        int perDay = 5_000;
+        for (String kind : new String[] {"brin", "btree"}) {
+            jdbc.execute("create table bench_" + kind + " (id bigint, at timestamptz) with (autovacuum_enabled = off)");
+            jdbc.update("insert into bench_" + kind + " select n, now() - interval '30 days' + n * (interval '1 day' / " + perDay
+                    + ") from generate_series(1, " + 30 * perDay + ") n");
+            jdbc.execute("create index bench_" + kind + "_at on bench_" + kind + " using " + kind + " (at)");
+            jdbc.execute("vacuum analyze bench_" + kind);
+        }
+        System.out.println("BENCH | 30 days, " + perDay + " rows a day: BRIN " + size("bench_brin_at") + ", B-tree " + size("bench_btree_at"));
+        blocksToFindOldest("fresh, in time order");
+
+        for (int night = 1; night <= 45; night++) {
+            for (String kind : new String[] {"brin", "btree"}) {
+                String table = "bench_" + kind;
+                jdbc.update("delete from " + table + " where at < (select min(at) from " + table + ") + interval '1 day'");
+                jdbc.execute("vacuum " + table); // as autovacuum would: the freed space is taken by the next rows
+                jdbc.update("insert into " + table + " select n, (select max(at) from " + table + ") + n * (interval '1 day' / "
+                        + perDay + ") from generate_series(1, " + perDay + ") n");
+            }
+        }
+        for (String kind : new String[] {"brin", "btree"}) {
+            jdbc.execute("vacuum analyze bench_" + kind);
+        }
+        blocksToFindOldest("after 45 nightly cleanups");
+    }
+
+    /** Pages read to find the oldest five days, which is what the nightly delete has to find, rows included. */
+    private void blocksToFindOldest(String when) {
+        for (String kind : new String[] {"brin", "btree"}) {
+            String table = "bench_" + kind;
+            String cutoff = jdbc.queryForObject("select (min(at) + interval '5 days')::text from " + table, String.class);
+            List<String> plan = jdbc.queryForList("explain (analyze, buffers, costs off) select sum(id) from " + table
+                    + " where at < '" + cutoff + "'", String.class);
+            var buffers = java.util.regex.Pattern.compile("Buffers: shared(?: hit=(\\d+))?(?: read=(\\d+))?").matcher(String.join("\n", plan));
+            if (!buffers.find()) {
+                throw new IllegalStateException(String.join("\n", plan));
+            }
+            long pages = (buffers.group(1) == null ? 0 : Long.parseLong(buffers.group(1))) + (buffers.group(2) == null ? 0 : Long.parseLong(buffers.group(2)));
+            long tablePages = jdbc.queryForObject("select pg_relation_size(?::regclass) / 8192", Long.class, table);
+            System.out.printf("BENCH | %s | %s | %d pages read of %d%n", when, kind, pages, tablePages);
+        }
     }
 
     private String size(String index) {

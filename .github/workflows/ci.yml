@@ -61,6 +61,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # signs the attestation below
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The promise of the outbox: no Kafka, no problem. Neither while starting...
@@ -96,6 +98,7 @@ jobs:
       - if: failure()
         run: docker compose --profile monitoring logs --tail 200
       - name: Publish the image that was just tested
+        id: publish
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
           IMAGE: ghcr.io/${{ github.repository }}
@@ -105,3 +108,13 @@ jobs:
           docker tag "$tested" "$IMAGE:${{ github.sha }}"
           docker tag "$tested" "$IMAGE:latest"
           docker push --all-tags "$IMAGE"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:${{ github.sha }}")
+          [[ "${digest#*@}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No digest for the pushed image: $digest"; exit 1; }
+          echo "digest=${digest#*@}" >> "$GITHUB_OUTPUT"
+      # Signed proof that this workflow, on main, built this image from this commit. The deploy refuses any image without it.
+      - name: Attest where the image came from
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.publish.outputs.digest }}

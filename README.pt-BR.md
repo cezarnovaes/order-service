@@ -95,8 +95,10 @@ docker compose --profile monitoring up --build
 ```
 
 sobe também Prometheus, Alertmanager e Grafana, com um painel em **http://localhost:3000**. Os [alertas](monitoring/alerts.yml)
-vigiam o que passaria despercebido, porque as vendas continuam: eventos que não chegam ao Kafka, ou um relatório de vendas
-que para de se atualizar. Eles se acumulam em http://localhost:9093; para ser avisado, coloque Slack ou e-mail no
+vigiam o que passaria despercebido, porque as vendas continuam: eventos que não chegam ao Kafka, um relatório de vendas
+que para de se atualizar, ou o dinheiro de um cliente parado três dias na lista de revisão. As três cobranças em dobro
+mais recentes da demonstração ficam lá de propósito, então esse último dispara se a stack rodar alguns dias; resolvê-las
+o apaga. Eles se acumulam em http://localhost:9093; para ser avisado, coloque Slack ou e-mail no
 [alertmanager.yml](monitoring/alertmanager.yml).
 
 Toda resposta traz um `X-Request-Id`, e toda linha de log daquela requisição o mostra, então uma falha pode ser seguida
@@ -109,9 +111,9 @@ Para rodar sem os dados de exemplo, coloque no `.env` `SPRING_PROFILES_ACTIVE=` 
 página em http://localhost:8080 faz parte da demonstração e some com ela; a API e o Swagger continuam.
 
 Todo push na `main` [roda os testes, sobe tudo sem Kafka, faz uma compra, repete com o Kafka parado](.github/workflows/ci.yml),
-e só então publica a imagem que testou (no registro de pacotes do repositório, privado até alguém publicar na AWS). [`infra/`](infra) descreve um ambiente AWS em Terraform, publicado por um
-[workflow manual](.github/workflows/deploy.yml) que não guarda chave da AWS e só consegue rodar o script de deploy com um
-SHA de commit. Ele sobe sem os dados e logins de demonstração, a não ser que se peça. É validado na CI, mas nunca foi
+e só então publica a imagem que testou, com uma atestação assinada de onde ela veio (no registro de pacotes do repositório, privado até alguém publicar na AWS). [`infra/`](infra) descreve um ambiente AWS em Terraform, publicado por um
+[workflow manual](.github/workflows/deploy.yml) que não guarda chave da AWS, só é aceito pela AWS como está na `main` e
+só publica uma imagem atestada pela CI, pelo digest. Ele sobe sem os dados e logins de demonstração, a não ser que se peça. É validado na CI, mas nunca foi
 aplicado, porque custa dinheiro.
 
 ## O que não faz

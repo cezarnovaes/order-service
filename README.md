@@ -93,8 +93,9 @@ docker compose --profile monitoring up --build
 ```
 
 adds Prometheus, Alertmanager and Grafana, with a dashboard at **http://localhost:3000**. [Alerts](monitoring/alerts.yml)
-watch for what would otherwise go unnoticed, because sales carry on: events that do not reach Kafka, or a sales report
-that stops catching up. They gather at http://localhost:9093; to be told about them, add Slack or e-mail to
+watch for what would otherwise go unnoticed, because sales carry on: events that do not reach Kafka, a sales report
+that stops catching up, or a customer's money left three days in the review list. The demo's three newest double
+charges are left there on purpose, so that last one fires if the stack runs for a few days; resolving them clears it. They gather at http://localhost:9093; to be told about them, add Slack or e-mail to
 [alertmanager.yml](monitoring/alertmanager.yml).
 
 Every response carries an `X-Request-Id`, and every log line of that request shows it, so one failure can be followed
@@ -107,9 +108,9 @@ characters or more), plus `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the first admin
 http://localhost:8080 belongs to the demo and goes away with it; the API and Swagger stay.
 
 Every push to `main` [runs the tests, starts the stack without Kafka, buys something, does it again with Kafka stopped](.github/workflows/ci.yml),
-and only then publishes the image it tested (to the repository's package registry, private until someone deploys it). [`infra/`](infra) describes an AWS environment in Terraform, deployed by a
-[manual workflow](.github/workflows/deploy.yml) that stores no AWS keys and can only run the deploy script with a
-commit SHA. It starts without the demo data and logins unless asked to. It is validated in CI but has never been
+and only then publishes the image it tested, with a signed attestation of where it came from (to the repository's package registry, private until someone deploys it). [`infra/`](infra) describes an AWS environment in Terraform, deployed by a
+[manual workflow](.github/workflows/deploy.yml) that stores no AWS keys, is trusted by AWS only as it is on `main`, and
+deploys only an image CI attested, by its digest. It starts without the demo data and logins unless asked to. It is validated in CI but has never been
 applied, because it costs money.
 
 ## What it does not do

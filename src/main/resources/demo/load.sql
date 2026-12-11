@@ -48,10 +48,14 @@ from stage_items i join stage_ids o using (invoice) join products p using (sku);
 insert into payments (event_id, gateway_reference, order_id, amount, status, occurred_at, received_at)
 select 'evt_' || id, 'ch_' || id, id, total, 'APPLIED', paid_at, paid_at from orders where paid_at is not null;
 
--- A few customers were charged twice, so the review list has something in it.
-insert into payments (event_id, gateway_reference, order_id, amount, status, review_reason, occurred_at, received_at)
-select 'evt_again_' || id, 'ch_again_' || id, id, total, 'REVIEW', 'ALREADY_PAID', paid_at + interval '1 minute', paid_at + interval '1 minute'
-from orders where paid_at is not null and abs(hashtext(id::text)) % 500 = 0;
+-- A few customers were charged twice. The older ones were refunded the next day; the three newest still wait in the
+-- review list. Left alone, they set off the PaymentsAwaitingReview alert once they are three days old.
+with paid as (select id, total, paid_at, row_number() over (order by paid_at desc) as newest from orders where paid_at is not null)
+insert into payments (event_id, gateway_reference, order_id, amount, status, review_reason, occurred_at, received_at,
+                      resolved_at, resolution)
+select 'evt_again_' || id, 'ch_again_' || id, id, total, 'REVIEW', 'ALREADY_PAID', paid_at + interval '1 minute', paid_at + interval '1 minute',
+       case when newest > 3 then paid_at + interval '1 day' end, case when newest > 3 then 'Refunded to the card' end
+from paid where newest <= 3 or abs(hashtext(id::text)) % 500 = 0;
 
 insert into daily_product_sales (day, product_id, units, revenue)
 select (o.paid_at at time zone 'UTC')::date, i.product_id, sum(i.quantity), sum(i.quantity * i.unit_price)

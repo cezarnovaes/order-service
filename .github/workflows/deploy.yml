@@ -12,6 +12,8 @@ on:
 permissions:
   contents: read
   id-token: write # lets GitHub prove its identity to AWS, so no access key is stored anywhere
+  packages: read # to look up the image
+  attestations: read # to check that CI built it
 
 concurrency: deploy
 
@@ -30,6 +32,20 @@ jobs:
           # "identical" or "ahead" means main contains the commit; a branch's commit would be "diverged" or "behind"
           status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$TAG...main" --jq .status)
           [[ "$status" = identical || "$status" = ahead ]] || { echo "$TAG is not on main ($status)"; exit 1; }
+      # A tag can be pushed by anything with write access to the registry. The attestation proves that ci.yml, running on
+      # main, built this image from this commit; the instance then pulls it by digest, so nothing can swap it on the way.
+      - name: Find the image CI built and tested from that commit
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          digest=$(gh attestation verify "oci://ghcr.io/$GITHUB_REPOSITORY:$TAG" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" --source-ref refs/heads/main --source-digest "$TAG" \
+            --format json --jq '.[0].verificationResult.statement.subject[0].digest.sha256')
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "No attestation from CI on main for $TAG"; exit 1; }
+          echo "digest=sha256:$digest" >> "$GITHUB_OUTPUT"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -37,11 +53,11 @@ jobs:
       - name: Deploy through Systems Manager (no SSH, no open port)
         env:
           INSTANCE: ${{ vars.AWS_INSTANCE_ID }}
-          TAG: ${{ inputs.tag }}
+          DIGEST: ${{ steps.image.outputs.digest }}
         run: |
-          # A document that can only run deploy.sh with a SHA, not any shell command (AWS checks the pattern again)
+          # A document that can only run deploy.sh with a digest, not any shell command (AWS checks the pattern again)
           command=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name order-service-deploy \
-            --parameters "tag=$TAG" --query Command.CommandId --output text)
+            --parameters "digest=$DIGEST" --query Command.CommandId --output text)
           for _ in $(seq 80); do
             sleep 10
             status=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$INSTANCE" --query Status --output text)
