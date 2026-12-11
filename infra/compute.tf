@@ -8,14 +8,7 @@ resource "aws_instance" "app" {
   subnet_id              = aws_subnet.public.id
   vpc_security_group_ids = [aws_security_group.app.id]
   iam_instance_profile   = aws_iam_instance_profile.app.name
-  user_data = templatefile("${path.module}/user-data.sh", {
-    name        = local.name
-    region      = var.region
-    repository  = var.github_repository
-    db_host     = aws_db_instance.main.address
-    admin_email = var.alert_email
-    public_demo = var.public_demo
-  })
+  user_data              = templatefile("${path.module}/user-data.sh", { name = local.name })
 
   metadata_options {
     http_tokens = "required" # IMDSv2: a request forged through the app cannot steal the instance's credentials
@@ -27,7 +20,9 @@ resource "aws_instance" "app" {
   }
 
   lifecycle {
-    ignore_changes = [ami, user_data] # a new AMI must not silently replace a running server
+    # A new AMI must not silently replace a running server. The setup script only runs when the instance is created;
+    # nothing the app runs with lives in it (see deploy.sh), so ignoring later edits to it hides nothing.
+    ignore_changes = [ami, user_data]
   }
 
   tags = { Name = local.name }

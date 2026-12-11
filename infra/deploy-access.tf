@@ -59,7 +59,7 @@ resource "aws_iam_role_policy" "deploy" {
 }
 
 # AWS-RunShellScript would let the deploy role run anything as root, including reading every secret.
-# This document runs one script, and only with a value that looks like an image digest.
+# This document runs one script (deploy.sh, written into it), and only with a value that looks like an image digest.
 resource "aws_ssm_document" "deploy" {
   name            = "${local.name}-deploy"
   document_type   = "Command"
@@ -76,7 +76,15 @@ resource "aws_ssm_document" "deploy" {
     mainSteps = [{
       action = "aws:runShellScript"
       name   = "deploy"
-      inputs = { runCommand = ["/opt/${local.name}/deploy.sh {{ digest }}"] }
+      # The script travels in the document: change a setting, apply, and the next deploy uses it
+      inputs = { runCommand = split("\n", templatefile("${path.module}/deploy.sh", {
+        name        = local.name
+        region      = var.region
+        repository  = var.github_repository
+        db_host     = aws_db_instance.main.address
+        admin_email = var.alert_email
+        public_demo = var.public_demo
+      })) }
     }]
   })
 }

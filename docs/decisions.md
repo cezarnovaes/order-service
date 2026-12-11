@@ -75,8 +75,17 @@ Those files cannot run in a transaction, so a failure leaves whatever was done. 
 it first, so a run cut short (a health check killing the deploy) simply builds it again on the next start. A statement
 that failed is also recorded as failed, and Flyway refuses to start until that record goes: fix the cause, then start
 once with `APP_MIGRATION_REPAIR_FIRST=true` (`MigrationTest` stages both cases). The fourth migration predates this
-rule: it builds two indexes and its comment's advice, drop the index and restart, is not enough. Its indexes are gone
-since the seventh, and an applied migration cannot be edited without changing its checksum.
+rule: it builds two indexes and does not drop them first, so if it fails on a new database, restarting fails again on
+the index it left. Drop both, then start once with repair-first:
+```sql
+drop index if exists order_requests_created_brin, processed_events_processed_brin;
+```
+Its indexes are gone since the seventh, and an applied migration cannot be edited without changing its checksum.
+
+The eighth swaps a CHECK constraint in one step, which reads the whole `payments` table while holding its strongest
+lock: the lock timeout bounds the wait for that lock, not the time it is held. At this size that is milliseconds. On a
+big table the next one should be added `not valid` (instant, checks new rows only), and checked by a following
+migration with `validate constraint`, which reads the table without blocking writes.
 
 ### Real databases in tests
 H2 has neither `SKIP LOCKED` behaviour nor partial indexes nor advisory locks like PostgreSQL's, so a green test there
@@ -88,9 +97,18 @@ reach it, the database has no public address, and there is no SSH. Two gaps a re
 the instance over HTTP, and everything stops if the instance does. A third: "only CloudFront" means anyone's CloudFront,
 until the application checks a secret header.
 
-### Deploying: a commit SHA, through a document that can do nothing else
+### Deploying: an image digest, through a document that can do nothing else
 The workflow could send any shell command with `AWS-RunShellScript`, so whoever controls it would be root on the instance and
-could read every secret. It may only run a Systems Manager document that calls the deploy script with a value matching a
-commit SHA, checked by AWS as well. `latest` is not accepted, because it can point to a different image tomorrow, and the
+could read every secret. It may only run a Systems Manager document that runs the deploy script with a value matching an
+image digest, checked by AWS as well. `latest` is not accepted, because it can point to a different image tomorrow, and the
 actions in the workflows are pinned to commit SHAs, and container images to digests, for the same reason.
 Dependabot proposes the updates once a month, and CI tests them like any other change.
+
+The deploy script and the compose file travel inside that document, not in the instance's start-up script. The start-up
+script runs once, when the instance is created, so a setting kept there (the database address, the demo profile) would
+change in Terraform and never on the server. Now a change is applied with Terraform and reaches the server at the next deploy.
+
+Pinning keeps an image from changing under us, not from having holes. CI scans the tested image with Trivy and fails on a
+HIGH or CRITICAL vulnerability that already has a fix, before anything is published; the first scan found nine in Alpine's
+OpenSSL and BusyBox, and three in compression libraries Kafka's client brought in. The image now upgrades its Alpine packages
+when it is built, and the pom pins the fixed library versions until a Kafka release brings them.
