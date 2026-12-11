@@ -1,7 +1,11 @@
 package com.cezar.orders.payment;
 
 import com.cezar.orders.shared.DomainException;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -17,9 +21,25 @@ class PaymentReview {
     }
 
     private final JdbcClient jdbc;
+    private final Clock clock;
 
-    PaymentReview(JdbcClient jdbc) {
+    PaymentReview(JdbcClient jdbc, Clock clock, MeterRegistry metrics) {
         this.jdbc = jdbc;
+        this.clock = clock;
+        // A WARN line and a list nobody opens are not enough: this is a customer's money
+        Gauge.builder("payments.review.oldest.seconds", this, PaymentReview::oldestOpenSeconds)
+                .description("How long the oldest unresolved payment has waited for a refund or a fix; zero when the list is empty")
+                .register(metrics);
+    }
+
+    /** Reads only the open items, through the partial index payments_review_idx; the list is short by nature. */
+    double oldestOpenSeconds() {
+        return jdbc.sql("""
+                        select coalesce(extract(epoch from :now - min(received_at)), 0) from payments
+                        where status = 'REVIEW' and resolved_at is null""")
+                .param("now", Timestamp.from(clock.instant()))
+                .query(Double.class)
+                .single();
     }
 
     /** Newest first; pass the last id of one page as {@code before} to get the next. */

@@ -22,7 +22,7 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  * The two endpoints that read raw bytes set a limit of their own.
  */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE)
+@Order(Ordered.HIGHEST_PRECEDENCE + 1) // after RequestIdFilter, so a rejected body still gets its X-Request-Id
 class BodyLimitFilter extends OncePerRequestFilter {
 
     private static final int MAX_BYTES = 64 * 1024;

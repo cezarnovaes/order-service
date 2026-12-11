@@ -34,6 +34,12 @@ groups:
         expr: increase(events_dead_total[1h]) > 0
         annotations:
           summary: An event went to the dead-letter topic, so the report is missing it
+      # A charge that could not be applied (order cancelled, paid twice, unknown) is the customer's money: someone must
+      # refund it or apply it by hand. The list is a daily chore; three days means nobody is doing it.
+      - alert: PaymentsAwaitingReview
+        expr: payments_review_oldest_seconds > 3 * 86400
+        annotations:
+          summary: A customer's payment has waited three days for a refund or a fix; see GET /api/v1/payments/review
       - alert: GatewayContradictsItself
         expr: increase(payments_received_total{result="CONFLICT"}[1h]) > 0 # the counter starts at zero, so the first one counts
         annotations:

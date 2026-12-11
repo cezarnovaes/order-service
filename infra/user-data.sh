@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs once, when the instance is created. Deployments run /opt/order-service/deploy.sh <tag>.
+# Runs once, when the instance is created. Deployments run /opt/order-service/deploy.sh <image digest>.
 set -euo pipefail
 fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
 echo '/swapfile none swap sw 0 0' >> /etc/fstab
@@ -38,7 +38,7 @@ services:
     volumes:
       - kafka:/var/lib/kafka/data
   app:
-    image: ghcr.io/${repository}:$${TAG}
+    image: ghcr.io/${repository}@$${DIGEST} # by digest: the exact image CI tested and attested, never a tag that can move
     mem_limit: 900m # the JVM takes 75% of this
     restart: unless-stopped
     env_file: app.env
@@ -54,7 +54,7 @@ cat > /opt/${name}/deploy.sh <<'EOF'
 #!/bin/bash
 set -euo pipefail
 cd /opt/${name}
-export TAG="$1"
+export DIGEST="$1"
 umask 077
 secret() { aws ssm get-parameter --region ${region} --with-decryption --name "/${name}/$1" --query Parameter.Value --output text; }
 {

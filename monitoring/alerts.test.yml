@@ -57,6 +57,27 @@ tests:
             exp_annotations:
               summary: An unpaid order should have been cancelled over five minutes ago; its stock stays reserved
 
+  - name: money in the review list alerts once it has waited three days, and stops when it is resolved
+    interval: 1h
+    input_series:
+      # 70 hours old when the series starts, one more hour per sample; resolved at hour 4
+      - series: payments_review_oldest_seconds{job="order-service"}
+        values: 252000 255600 259200 262800 0 0
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: PaymentsAwaitingReview
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: PaymentsAwaitingReview
+        exp_alerts:
+          - exp_labels:
+              job: order-service
+            exp_annotations:
+              summary: A customer's payment has waited three days for a refund or a fix; see GET /api/v1/payments/review
+      - eval_time: 4h
+        alertname: PaymentsAwaitingReview
+        exp_alerts: []
+
   - name: an application that stops answering alerts after a minute
     interval: 15s
     input_series:

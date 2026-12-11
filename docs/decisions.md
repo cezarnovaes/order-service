@@ -47,17 +47,26 @@ controller reaches for `JdbcClient` or the `EntityManager`. The demo page is the
 "Does this SKU exist? No? Insert it" lets two requests both see "no". The insert itself is the check: sign-up uses
 `on conflict do nothing`, products translate the unique violation into `DUPLICATE_SKU`, and the race is tested.
 
-### Indexes for the cleanups: BRIN, built concurrently
-The nightly deletes find old rows by time. Those tables only grow at the end, in time order, so a BRIN index, which
-stores the time range of each block of rows, does the job in a few kilobytes and costs inserts almost nothing: for a
-million rows, 24 kB against 21 MB for a B-tree, and the delete still uses it (`Benchmarks#cleanup_indexes`). It is built with `CONCURRENTLY`, which
-does not block writes, so the migration is safe on a large live table. The indexes of the third migration were not: they
-went in while those tables were still empty. **Reconsider when** rows stop arriving in time order, as after a bulk
-import of old data; then a B-tree.
+### Indexes for the cleanups: B-tree, built concurrently (BRIN was a mistake)
+The nightly deletes find old rows by time. The fourth migration used BRIN, which stores the time range of each block of
+rows: 24 kB instead of 3 MB for 30 days of rows, on the idea that these tables only grow at the end, in time order. The
+cleanups themselves break that idea. Once the oldest rows are deleted and vacuumed, new rows fill the freed pages at the
+front, and a BRIN range only ever widens, so after a few weeks every range covers old and new times. Measured on 30 days
+of 5,000 rows each (`Benchmarks#cleanup_indexes`), finding the oldest five days:
+
+| | BRIN | B-tree |
+|---|---|---|
+| Fresh table, in time order | 258 of 811 pages | 207 of 811 pages |
+| After 45 nightly cleanups | 813 of 811 pages (all of it) | 208 of 811 pages |
+
+The fifth migration replaces them with B-trees. Results were never wrong, only slow; the lesson is to benchmark the
+table as it will be after months of the workload, not as it is on the first day. Both migrations build with
+`CONCURRENTLY`, which does not block writes, so they are safe on a large live table. The indexes of the third migration
+were not: they went in while those tables were still empty.
 
 The build waits for every transaction already using the table, so Flyway gets connections of its own, without the
 pool's 5-second lock timeout (`spring.flyway.user` in application.yml). If a build fails anyway, Flyway marks the migration
-as failed and may leave one index INVALID: drop both indexes the migration creates, run `flyway repair`, and start again.
+as failed and may leave one index INVALID: drop the indexes that migration creates, run `flyway repair`, and start again.
 The comment inside the migration says less, but an applied migration cannot be edited without changing its checksum.
 
 ### Real databases in tests

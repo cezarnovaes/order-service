@@ -144,7 +144,8 @@ class SecurityTest extends IntegrationTest {
     void a_stranger_cannot_fill_the_memory() throws Exception {
         mvc.perform(post("/api/v1/auth/token").contentType(APPLICATION_JSON).content(credentials("a@example.com", "x".repeat(70_000))))
                 .andExpect(status().isContentTooLarge())
-                .andExpect(jsonPath("$.code").value("PAYLOAD_TOO_LARGE"));
+                .andExpect(jsonPath("$.code").value("PAYLOAD_TOO_LARGE"))
+                .andExpect(header().exists("X-Request-Id")); // the request id filter runs first
     }
 
     /** A chunked body has no Content-Length, so only reading it tells how long it is. */

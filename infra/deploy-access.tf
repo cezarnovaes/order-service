@@ -1,5 +1,5 @@
-# GitHub proves who it is with a short-lived token; AWS trusts it only for this repository's
-# "demo" environment, and only to run deploy.sh with a commit SHA on this one instance.
+# GitHub proves who it is with a short-lived token; AWS trusts it only for deploy.yml on main, in this repository's
+# "demo" environment, and only to run deploy.sh with an image digest on this one instance.
 
 # An account can have only one, so if yours has it already: -var create_github_oidc_provider=false
 resource "aws_iam_openid_connect_provider" "github" {
@@ -24,7 +24,12 @@ resource "aws_iam_role" "deploy" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_repository}:environment:demo"
+          # The format set in github.tf: this repository, the demo environment, and deploy.yml as it is on main
+          "token.actions.githubusercontent.com:sub" = join(":", [
+            "repo", var.github_repository,
+            "environment", "demo",
+            "job_workflow_ref", "${var.github_repository}/.github/workflows/deploy.yml@refs/heads/main"
+          ])
         }
       }
     }]
@@ -54,24 +59,24 @@ resource "aws_iam_role_policy" "deploy" {
 }
 
 # AWS-RunShellScript would let the deploy role run anything as root, including reading every secret.
-# This document runs one script, and only with a value that looks like a commit SHA.
+# This document runs one script, and only with a value that looks like an image digest.
 resource "aws_ssm_document" "deploy" {
   name            = "${local.name}-deploy"
   document_type   = "Command"
   document_format = "YAML"
   content = yamlencode({
     schemaVersion = "2.2"
-    description   = "Deploys one image of the application, identified by its commit SHA"
+    description   = "Deploys one image of the application, identified by its digest"
     parameters = {
-      tag = {
+      digest = {
         type           = "String"
-        allowedPattern = "^[0-9a-f]{40}$"
+        allowedPattern = "^sha256:[0-9a-f]{64}$"
       }
     }
     mainSteps = [{
       action = "aws:runShellScript"
       name   = "deploy"
-      inputs = { runCommand = ["/opt/${local.name}/deploy.sh {{ tag }}"] }
+      inputs = { runCommand = ["/opt/${local.name}/deploy.sh {{ digest }}"] }
     }]
   })
 }
