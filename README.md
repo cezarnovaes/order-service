@@ -110,6 +110,7 @@ start: its logins, administrator included, have a password printed above. The pa
 the demo and goes with it (the address then answers 401, like any API path without a token); the API and Swagger stay.
 
 Every push to `main` [runs the tests, starts the stack without Kafka, buys something, does it again with Kafka stopped](.github/workflows/ci.yml),
+scans the image for known vulnerabilities (Trivy; CodeQL reads the code in a [workflow of its own](.github/workflows/codeql.yml)),
 and only then publishes the image it tested, with a signed attestation of where it came from (to the repository's package registry, private until someone deploys it). [`infra/`](infra) describes an AWS environment in Terraform, deployed by a
 [manual workflow](.github/workflows/deploy.yml) that stores no AWS keys, is trusted by AWS only as it is on `main`, and
 deploys only an image CI attested, by its digest. It starts without the demo data and logins unless asked to. It is validated in CI but has never been

@@ -48,7 +48,9 @@ public class OrderLifecycle {
      * still counts if our side was down when it first arrived. It must arrive within the grace, which the expiry job
      * also waits for. A payment charged too late, or arriving too late, is refused (TOO_LATE) and the order is left for
      * the job to cancel: cancelling returns stock and can fail, and the money must be recorded even then. Both rules use
-     * the same times as the job, so the answer never depends on which instance ran first.
+     * the same times as the job, so on one machine the answer never depends on which ran first. Across instances each
+     * reads its own clock: if they disagree by a second, a payment arriving in the grace's last second can find the order
+     * already cancelled, and is kept for a refund (ORDER_CANCELLED). NTP keeps that under a second (docs/cases.md).
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public PaymentOutcome applyPayment(UUID orderId, BigDecimal amount, Instant chargedAt) {
@@ -68,7 +70,7 @@ public class OrderLifecycle {
                 if (order.getTotal().compareTo(amount) != 0) {
                     yield PaymentOutcome.AMOUNT_MISMATCH;
                 }
-                order.pay(clock.instant());
+                order.pay(chargedAt); // the day the customer paid, as the settlement file will say, not when we heard of it
                 events.publish("OrderPaid", order);
                 yield PaymentOutcome.APPLIED;
             }

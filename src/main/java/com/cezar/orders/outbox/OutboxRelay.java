@@ -33,7 +33,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>A batch holds at most one event per aggregate (its oldest). Every event in it can therefore be
  *       sent in parallel and fail on its own, and a later event still never overtakes an earlier one.</li>
  *   <li>A failed event steps aside for a while, so events that keep failing cannot fill every batch. It is never
- *       given up: that would lose a sale, so it stays in the lag metric, whose alert is in monitoring/alerts.yml, until somebody looks.</li>
+ *       given up: that would lose a sale, so it stays in the lag metric, whose alert is in monitoring/alerts.yml, until somebody looks.
+ *       One that can never succeed is parked by hand (parked_at, runbook in docs/cases.md): its order goes on without it,
+ *       the lag alert clears, and a gauge of its own keeps it in sight until it is sent again or dropped.</li>
  *   <li>Crashing between the Kafka ack and the commit resends the event; consumers drop duplicates. The order holds
  *       up to those duplicates: if a relay loses the lock with a send still in flight, its copy of an event can land
  *       after the next relay has sent that event and the following ones.</li>
@@ -45,7 +47,10 @@ public class OutboxRelay {
     private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
     private static final int BATCH_SIZE = 100;
     private static final long LOCK_ID = 7_301_001;
-    /** Above the producer's delivery.timeout.ms, so the producer always settles first. */
+    /**
+     * Counted from the end of the send loop, when every send() has returned (each may first block up to max.block.ms
+     * waiting for metadata). The producer's delivery.timeout.ms (8 s) runs from that return, so it always settles first.
+     */
     private static final Duration SEND_TIMEOUT = Duration.ofSeconds(10);
 
     private record Pending(long id, UUID aggregateId, String payload) {
@@ -63,7 +68,10 @@ public class OutboxRelay {
         this.transaction = new TransactionTemplate(transactions);
         this.properties = properties;
         Gauge.builder("outbox.oldest.unpublished.seconds", this, OutboxRelay::lagSeconds)
-                .description("Age of the oldest event not yet in Kafka. Alert on this.")
+                .description("Age of the oldest event not yet in Kafka, parked ones aside. Alert on this.")
+                .register(metrics);
+        Gauge.builder("outbox.parked", this, OutboxRelay::parkedEvents)
+                .description("Events set aside by hand, which the report is missing until they are sent again")
                 .register(metrics);
     }
 
@@ -90,8 +98,9 @@ public class OutboxRelay {
         List<Pending> batch = oldestEvents().stream().filter(event -> aggregates.add(event.aggregateId())).toList();
         List<Long> published = new ArrayList<>();
         List<Long> failed = new ArrayList<>();
-        Instant deadline = Instant.now().plus(SEND_TIMEOUT);
-        send(batch).forEach((id, future) -> (arrived(id, future, deadline) ? published : failed).add(id));
+        Map<Long, CompletableFuture<?>> inFlight = send(batch);
+        Instant deadline = Instant.now().plus(SEND_TIMEOUT); // after the loop: see SEND_TIMEOUT
+        inFlight.forEach((id, future) -> (arrived(id, future, deadline) ? published : failed).add(id));
         if (!published.isEmpty()) {
             jdbc.sql("update outbox set published_at = now() where id in (:ids)").param("ids", published).update();
         }
@@ -118,9 +127,10 @@ public class OutboxRelay {
     private List<Pending> oldestEvents() {
         return jdbc.sql("""
                         select id, aggregate_id, payload from outbox
-                        where published_at is null and (attempts = 0 or next_attempt_at <= now())
+                        where published_at is null and parked_at is null and (attempts = 0 or next_attempt_at <= now())
                           and aggregate_id not in (select aggregate_id from outbox
-                                                   where published_at is null and attempts > 0 and next_attempt_at > now())
+                                                   where published_at is null and parked_at is null
+                                                     and attempts > 0 and next_attempt_at > now())
                         order by id limit :size""")
                 .param("size", BATCH_SIZE)
                 .query(Pending.class)
@@ -156,10 +166,15 @@ public class OutboxRelay {
         }
     }
 
-    private double lagSeconds() {
+    double parkedEvents() {
+        return jdbc.sql("select count(*) from outbox where published_at is null and parked_at is not null")
+                .query(Double.class).single();
+    }
+
+    double lagSeconds() {
         return jdbc.sql("""
                         select extract(epoch from now() - created_at) from outbox
-                        where published_at is null order by id limit 1""")
+                        where published_at is null and parked_at is null order by id limit 1""")
                 .query(Double.class)
                 .optional()
                 .orElse(0.0);

@@ -78,6 +78,26 @@ tests:
         alertname: PaymentsAwaitingReview
         exp_alerts: []
 
+  - name: a parked event alerts until it is sent again
+    interval: 1m
+    input_series:
+      - series: outbox_parked{job="order-service"}
+        values: 0 1 1 0
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: EventsParked
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: EventsParked
+        exp_alerts:
+          - exp_labels:
+              job: order-service
+            exp_annotations:
+              summary: An event was set aside by hand and the report is missing it; send it again or drop it (docs/cases.md)
+      - eval_time: 3m
+        alertname: EventsParked
+        exp_alerts: []
+
   - name: an application that stops answering alerts after a minute
     interval: 15s
     input_series:

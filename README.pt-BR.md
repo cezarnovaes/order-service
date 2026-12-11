@@ -114,6 +114,7 @@ demonstração e vai embora com ela (o endereço passa a responder 401, como qua
 Swagger continuam.
 
 Todo push na `main` [roda os testes, sobe tudo sem Kafka, faz uma compra, repete com o Kafka parado](.github/workflows/ci.yml),
+procura vulnerabilidades conhecidas na imagem (Trivy; o CodeQL lê o código num [workflow próprio](.github/workflows/codeql.yml)),
 e só então publica a imagem que testou, com uma atestação assinada de onde ela veio (no registro de pacotes do repositório, privado até alguém publicar na AWS). [`infra/`](infra) descreve um ambiente AWS em Terraform, publicado por um
 [workflow manual](.github/workflows/deploy.yml) que não guarda chave da AWS, só é aceito pela AWS como está na `main` e
 só publica uma imagem atestada pela CI, pelo digest. Ele sobe sem os dados e logins de demonstração, a não ser que se peça. É validado na CI, mas nunca foi

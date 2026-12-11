@@ -33,9 +33,9 @@ class ImageVersionsTest {
         var compose = images("compose.yaml");
 
         assertThat(compose).containsAll(images(".github/workflows/ci.yml"));
-        assertThat(compose).containsAll(images("infra/user-data.sh"));
+        assertThat(compose).containsAll(images("infra/deploy.sh"));
         assertThat(images(".github/workflows/ci.yml")).hasSize(2);
-        assertThat(images("infra/user-data.sh")).hasSize(1);
+        assertThat(images("infra/deploy.sh")).hasSize(1);
     }
 
     private static Set<String> images(String file) throws IOException {

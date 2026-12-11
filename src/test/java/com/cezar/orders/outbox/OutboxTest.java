@@ -159,6 +159,35 @@ class OutboxTest extends IntegrationTest {
         assertThat(pending()).isEqualTo(1);
     }
 
+    /**
+     * An event that can never be sent holds back its order's later events and keeps the lag alert firing, so a real
+     * outage later would raise nothing new. Parked by hand (docs/cases.md), it lets both go on, and stays in sight.
+     */
+    @Test
+    void a_parked_event_lets_its_order_go_on_and_clears_the_lag() {
+        UUID order = UUID.randomUUID();
+        append(order, "poison");
+        append(order, "after");
+        OutboxRelay relay = relayRefusing(p -> p.contains("poison"));
+        relay.drain();
+        assertThat(sent).isEmpty(); // "after" waits behind "poison"
+        assertThat(relay.lagSeconds()).isPositive();
+        assertThat(relay.parkedEvents()).isZero();
+
+        // Parked, and its pause over: parked must keep it out even when it would be due again
+        jdbc.sql("update outbox set parked_at = now(), next_attempt_at = now() where payload like '%poison%' and published_at is null").update();
+        relay.drain();
+        assertThat(sent).singleElement().asString().contains("after");
+        assertThat(relay.lagSeconds()).isZero();
+        assertThat(relay.parkedEvents()).isEqualTo(1);
+
+        // Fixed: sent again, as the runbook says
+        jdbc.sql("update outbox set parked_at = null, attempts = 0, next_attempt_at = now() where payload like '%poison%' and published_at is null").update();
+        relayRefusing(p -> false).drain();
+        assertThat(sent).hasSize(2);
+        assertThat(relay.parkedEvents()).isZero();
+    }
+
     /** Doubling the pause for ever would overflow the database's arithmetic after a long outage. */
     @Test
     void an_event_can_fail_thousands_of_times_and_still_recover() {

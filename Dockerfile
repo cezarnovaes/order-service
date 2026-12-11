@@ -13,7 +13,8 @@ RUN ./mvnw -q -B -DskipTests package \
 
 FROM eclipse-temurin:25-jre-alpine@sha256:69c2a26e9894016e274c880fa542956d005b3755f84db765145185e87405bd89
 LABEL org.opencontainers.image.source=https://github.com/cezarnovaes/order-service
-RUN adduser -D -H app
+# The base image is rebuilt only every few weeks; Alpine's fixes for OpenSSL and BusyBox come out sooner
+RUN apk upgrade --no-cache && adduser -D -H app
 USER app
 WORKDIR /app
 COPY --from=build /layers/dependencies/ ./

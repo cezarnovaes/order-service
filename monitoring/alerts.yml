@@ -30,6 +30,11 @@ groups:
         for: 1m
         annotations:
           summary: An unpaid order should have been cancelled over five minutes ago; its stock stays reserved
+      # Parking an event that can never be sent clears EventsNotReachingKafka, so this keeps it in sight
+      - alert: EventsParked
+        expr: outbox_parked > 0
+        annotations:
+          summary: An event was set aside by hand and the report is missing it; send it again or drop it (docs/cases.md)
       - alert: EventLost
         expr: increase(events_dead_total[1h]) > 0
         annotations:

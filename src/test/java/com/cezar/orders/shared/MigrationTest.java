@@ -10,10 +10,17 @@ import java.sql.DriverManager;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 
 /**
@@ -46,6 +53,11 @@ class MigrationTest extends IntegrationTest {
         return DriverManager.getConnection(url, pool.getUsername(), pool.getPassword());
     }
 
+    /** The newest migration, read from the shared database (fully migrated), so a new migration needs no edit here. */
+    private int newest() {
+        return jdbc.sql("select max(version::int) from flyway_schema_history").query(Integer.class).single();
+    }
+
     private String one(String sql) throws Exception {
         try (var c = connect(); var rs = c.createStatement().executeQuery(sql)) {
             return rs.next() ? rs.getString(1) : null;
@@ -56,6 +68,29 @@ class MigrationTest extends IntegrationTest {
     void migrations_give_up_on_a_lock_unless_they_are_built_to_wait() {
         assertThat(configured.getConfiguration().getInitSql()).isEqualTo("SET lock_timeout = '10s'");
         assertThat(configured.getConfiguration().getPlaceholders()).containsEntry("migration_lock_timeout", "10s");
+    }
+
+    /**
+     * The pool's connections stop any statement after 30 seconds; building an index on a big table takes longer. The
+     * tests' container hands Flyway connections of its own whatever the settings say, so this starts application.yml
+     * the way production does, with the database given by properties.
+     */
+    @Test
+    void migrations_do_not_run_on_the_pool_and_its_statement_timeout() {
+        new ApplicationContextRunner()
+                .withInitializer(new ConfigDataApplicationContextInitializer())
+                .withConfiguration(AutoConfigurations.of(DataSourceAutoConfiguration.class, FlywayAutoConfiguration.class))
+                .withPropertyValues("spring.datasource.url=" + pool.getJdbcUrl(),
+                        "spring.datasource.username=" + pool.getUsername(), "spring.datasource.password=" + pool.getPassword())
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    try (var c = context.getBean(Flyway.class).getConfiguration().getDataSource().getConnection();
+                            var rs = c.createStatement().executeQuery("show statement_timeout")) {
+                        rs.next();
+                        assertThat(rs.getString(1)).isEqualTo("0");
+                    }
+                });
+        assertThat(jdbc.sql("show statement_timeout").query(String.class).single()).isEqualTo("30s"); // the pool's
     }
 
     /** Killed by a health check after building the index but before Flyway wrote it down: the next start must work. */
@@ -70,7 +105,7 @@ class MigrationTest extends IntegrationTest {
         flyway("latest").migrate();
 
         assertThat(one("select string_agg(version || ':' || success, ',' order by installed_rank) from flyway_schema_history"))
-                .isEqualTo("1:true,2:true,3:true,4:true,5:true,6:true,7:true,8:true");
+                .isEqualTo(IntStream.rangeClosed(1, newest()).mapToObj(v -> v + ":true").collect(Collectors.joining(",")));
         assertThat(one("select am.amname || ' ' || i.indisvalid from pg_index i join pg_class c on c.oid = i.indexrelid "
                 + "join pg_am am on am.oid = c.relam where c.relname = 'order_requests_created_idx'")).isEqualTo("btree true");
     }
@@ -93,7 +128,7 @@ class MigrationTest extends IntegrationTest {
         new MigrationConfig().migrationStrategy(true).migrate(flyway("latest"));
 
         assertThat(one("select count(*) filter (where not success) || '/' || max(version::int) from flyway_schema_history"))
-                .isEqualTo("0/8");
+                .isEqualTo("0/" + newest());
     }
 
     /**
