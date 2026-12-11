@@ -26,6 +26,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/auth")
 class AuthController {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AuthController.class);
+
     private final Accounts accounts;
     private final PasswordChecks passwords;
     private final JwtEncoder jwts;
@@ -63,6 +65,7 @@ class AuthController {
         // it, but there every wrong guess leaves an account behind.)
         boolean matches = passwords.matches(credentials.password(), account == null ? decoyHash : account.passwordHash());
         if (account == null || !matches) {
+            log.info("Sign-in refused: wrong e-mail or password"); // no address: the log is not a list of who tried
             throw new DomainException(HttpStatus.UNAUTHORIZED, "BAD_CREDENTIALS", "Wrong e-mail or password");
         }
         Instant now = clock.instant();

@@ -175,6 +175,7 @@ experiment('reconcile', async section => {
   const review = run.discrepancies.some(d => d.kind === 'REFUND_DUE') ? await must('/payments/review', { as: 'admin' }) : [];
   const why = {
     ORDER_CANCELLED: 'the order had been cancelled',
+    TOO_LATE: 'it was paid after the deadline',
     ALREADY_PAID: 'the order was already paid',
     AMOUNT_MISMATCH: 'the amount was wrong',
     UNKNOWN_ORDER: 'there is no such order',

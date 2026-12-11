@@ -1,5 +1,6 @@
 package com.cezar.orders.outbox;
 
+import com.cezar.orders.shared.BatchedDelete;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
@@ -77,9 +78,7 @@ public class OutboxRelay {
 
     @Scheduled(cron = "0 15 3 * * *")
     void purge() {
-        jdbc.sql("delete from outbox where published_at < now() - make_interval(secs => :seconds)")
-                .param("seconds", (double) properties.retention().toSeconds())
-                .update();
+        BatchedDelete.olderThan(jdbc, "outbox", "published_at", properties.retention());
     }
 
     private int publishBatch() {

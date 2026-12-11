@@ -7,7 +7,7 @@
 The backend of an online shop, built around what goes wrong in one: two people buying the last unit, a checkout
 sent twice, a payment for an order that was just cancelled, a message broker that is down, a report that takes too long.
 
-**Java 25 · Spring Boot 4 · PostgreSQL 18 · Kafka · Testcontainers · GitHub Actions · Terraform (AWS)**
+**Java 25 · Spring Boot 4 · PostgreSQL 18 · Kafka · Testcontainers · GitHub Actions · Terraform (AWS, validated, never deployed)**
 
 ![The demo page: 60 orders, 10 units, exactly 10 sales](docs/images/lab.png)
 
@@ -27,10 +27,10 @@ and loads two years of sales from a real shop (36,000 sales, 780,000 order lines
 | | |
 |---|---|
 | API reference (Swagger) | http://localhost:8080/swagger-ui.html |
-| Demo logins, password `demo1234` | `ana@example.com` (customer), `admin@example.com` |
+| Demo logins, password `demo1234` | `ana@example.com` and `bruno@example.com` (customers), `admin@example.com` |
 | Database | `localhost:5433`, database, user and password `orders` |
 
-`scripts/smoke-test.sh` buys, pays and checks the report the way a client would (it needs `curl`, and uses Docker if `jq` is missing).
+`scripts/smoke-test.sh` buys, pays and checks the report the way a client would. It uses the demo's logins, and needs bash (Git Bash on Windows) and `curl`; without `jq` it borrows one from Docker.
 
 Is a port taken? Create a file named `.env` with, for example, `APP_PORT=8090`. The others are `DB_PORT`, `KAFKA_PORT`,
 `MANAGEMENT_PORT`, `PROMETHEUS_PORT`, `ALERTMANAGER_PORT` and `GRAFANA_PORT`. To start over with fresh data: `docker compose down -v`.
@@ -79,7 +79,7 @@ A good place to start reading: [`PlaceOrder`](src/main/java/com/cezar/orders/ord
 ./mvnw verify      # needs JDK 25 or newer, and a running Docker
 ```
 
-Most of the 140-odd tests run against a real PostgreSQL and a real Kafka, because locks, unique keys and
+Most of the 170-odd tests run against a real PostgreSQL and a real Kafka, because locks, unique keys and
 consumer offsets are exactly what a mock would get wrong. The important ones start many threads at once and check that
 the stock and the money still add up. The build fails below 90% of lines covered, and the alert rules have
 [tests of their own](monitoring/alerts.test.yml).
@@ -103,9 +103,11 @@ through the logs. On AWS the logs are JSON, one object per line.
 
 ## Delivery
 
-To run it without the sample data, put `SPRING_PROFILES_ACTIVE=` (empty), `JWT_SECRET` and `PAYMENT_WEBHOOK_SECRET` (32
-characters or more), plus `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the first administrator, in `.env`. The page at
-http://localhost:8080 belongs to the demo and goes away with it; the API and Swagger stay.
+To run it without the sample data, start from an empty database (`docker compose down -v`) and put
+`SPRING_PROFILES_ACTIVE=` (empty), `JWT_SECRET` and `PAYMENT_WEBHOOK_SECRET` (32 characters or more), plus `ADMIN_EMAIL`
+and `ADMIN_PASSWORD` for the first administrator, in `.env`. On a database the demo filled, the application refuses to
+start: its logins, administrator included, have a password printed above. The page at http://localhost:8080 belongs to
+the demo and goes with it (the address then answers 401, like any API path without a token); the API and Swagger stay.
 
 Every push to `main` [runs the tests, starts the stack without Kafka, buys something, does it again with Kafka stopped](.github/workflows/ci.yml),
 and only then publishes the image it tested, with a signed attestation of where it came from (to the repository's package registry, private until someone deploys it). [`infra/`](infra) describes an AWS environment in Terraform, deployed by a

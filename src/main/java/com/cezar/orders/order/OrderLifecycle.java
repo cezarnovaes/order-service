@@ -22,7 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class OrderLifecycle {
 
-    public enum PaymentOutcome { APPLIED, UNKNOWN_ORDER, AMOUNT_MISMATCH, ORDER_CANCELLED, ALREADY_PAID }
+    public enum PaymentOutcome { APPLIED, UNKNOWN_ORDER, AMOUNT_MISMATCH, ORDER_CANCELLED, ALREADY_PAID, TOO_LATE }
 
     private final OrderRepository orders;
     private final StockService stock;
@@ -46,8 +46,9 @@ public class OrderLifecycle {
      * <p>
      * The deadline is judged by when the gateway charged the customer (it signs that time), so a payment made in time
      * still counts if our side was down when it first arrived. It must arrive within the grace, which the expiry job
-     * also waits for. A payment charged too late, or arriving too late, is refused and cancels the order itself: both
-     * rules use the same times as the job, so the answer never depends on which instance ran first.
+     * also waits for. A payment charged too late, or arriving too late, is refused (TOO_LATE) and the order is left for
+     * the job to cancel: cancelling returns stock and can fail, and the money must be recorded even then. Both rules use
+     * the same times as the job, so the answer never depends on which instance ran first.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public PaymentOutcome applyPayment(UUID orderId, BigDecimal amount, Instant chargedAt) {
@@ -62,8 +63,7 @@ public class OrderLifecycle {
                 boolean chargedInTime = chargedAt.isBefore(order.getExpiresAt());
                 boolean arrivedInTime = clock.instant().isBefore(order.getExpiresAt().plus(grace)); // the job's condition
                 if (!chargedInTime || !arrivedInTime) {
-                    cancelAndRestock(order);
-                    yield PaymentOutcome.ORDER_CANCELLED;
+                    yield PaymentOutcome.TOO_LATE; // the order stays as it is; the expiry job cancels it
                 }
                 if (order.getTotal().compareTo(amount) != 0) {
                     yield PaymentOutcome.AMOUNT_MISMATCH;

@@ -17,6 +17,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.io.IOException;
 import java.util.List;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
@@ -82,6 +83,8 @@ class PaymentController {
         }
         // The signature covers the raw bytes, so it is checked before anything parses them.
         if (!signature.isValid(header, body)) {
+            // Either the secret was rotated on one side only, or someone is trying to fake payments
+            LoggerFactory.getLogger(PaymentController.class).warn("Webhook refused: the signature does not match");
             throw new DomainException(HttpStatus.UNAUTHORIZED, "BAD_SIGNATURE", "The webhook signature is not valid");
         }
         PaymentService.Result result = payments.record(parse(body));

@@ -8,7 +8,7 @@ O backend de uma loja virtual, construído em torno do que dá errado numa: duas
 um pedido enviado duas vezes, o pagamento de um pedido que acabou de ser cancelado, o Kafka fora do ar, um relatório
 que demora demais.
 
-**Java 25 · Spring Boot 4 · PostgreSQL 18 · Kafka · Testcontainers · GitHub Actions · Terraform (AWS)**
+**Java 25 · Spring Boot 4 · PostgreSQL 18 · Kafka · Testcontainers · GitHub Actions · Terraform (AWS, validado, nunca publicado)**
 
 ![A página de demonstração: 60 pedidos, 10 unidades, exatamente 10 vendas](docs/images/lab.png)
 
@@ -28,10 +28,10 @@ carregados dois anos de vendas de uma loja real (36 mil vendas, 780 mil itens, [
 | | |
 |---|---|
 | Documentação da API (Swagger) | http://localhost:8080/swagger-ui.html |
-| Logins de teste, senha `demo1234` | `ana@example.com` (cliente), `admin@example.com` |
+| Logins de teste, senha `demo1234` | `ana@example.com` e `bruno@example.com` (clientes), `admin@example.com` |
 | Banco de dados | `localhost:5433`; banco, usuário e senha `orders` |
 
-`scripts/smoke-test.sh` compra, paga e confere o relatório como um cliente faria (precisa do `curl`; sem `jq`, usa o Docker).
+`scripts/smoke-test.sh` compra, paga e confere o relatório como um cliente faria. Usa os logins da demonstração e precisa de bash (Git Bash no Windows) e `curl`; sem `jq`, pega um emprestado do Docker.
 
 Alguma porta ocupada? Crie um arquivo `.env` com, por exemplo, `APP_PORT=8090`. As outras são `DB_PORT`, `KAFKA_PORT`,
 `MANAGEMENT_PORT`, `PROMETHEUS_PORT`, `ALERTMANAGER_PORT` e `GRAFANA_PORT`. Para recomeçar do zero: `docker compose down -v`.
@@ -81,7 +81,7 @@ Um bom lugar para começar a ler: [`PlaceOrder`](src/main/java/com/cezar/orders/
 ./mvnw verify      # precisa do JDK 25 ou mais novo, e do Docker rodando
 ```
 
-A maioria dos 140 e poucos testes roda contra um PostgreSQL e um Kafka de verdade, porque travas, chaves únicas e offsets
+A maioria dos 170 e poucos testes roda contra um PostgreSQL e um Kafka de verdade, porque travas, chaves únicas e offsets
 de consumidor são justamente o que um mock erraria. Os importantes disparam muitas threads ao mesmo tempo e conferem se o
 estoque e o dinheiro continuam batendo. O build falha abaixo de 90% das linhas cobertas, e as regras de alerta têm
 [testes próprios](monitoring/alerts.test.yml).
@@ -106,9 +106,12 @@ nos logs. Na AWS os logs saem em JSON, um objeto por linha.
 
 ## Entrega
 
-Para rodar sem os dados de exemplo, coloque no `.env` `SPRING_PROFILES_ACTIVE=` (vazio), `JWT_SECRET` e
-`PAYMENT_WEBHOOK_SECRET` (32 caracteres ou mais), mais `ADMIN_EMAIL` e `ADMIN_PASSWORD` para o primeiro administrador. A
-página em http://localhost:8080 faz parte da demonstração e some com ela; a API e o Swagger continuam.
+Para rodar sem os dados de exemplo, comece de um banco vazio (`docker compose down -v`) e coloque no `.env`
+`SPRING_PROFILES_ACTIVE=` (vazio), `JWT_SECRET` e `PAYMENT_WEBHOOK_SECRET` (32 caracteres ou mais), mais `ADMIN_EMAIL` e
+`ADMIN_PASSWORD` para o primeiro administrador. Num banco preenchido pela demonstração, a aplicação se recusa a subir:
+os logins dela, inclusive o de administrador, têm a senha publicada acima. A página em http://localhost:8080 faz parte da
+demonstração e vai embora com ela (o endereço passa a responder 401, como qualquer caminho da API sem token); a API e o
+Swagger continuam.
 
 Todo push na `main` [roda os testes, sobe tudo sem Kafka, faz uma compra, repete com o Kafka parado](.github/workflows/ci.yml),
 e só então publica a imagem que testou, com uma atestação assinada de onde ela veio (no registro de pacotes do repositório, privado até alguém publicar na AWS). [`infra/`](infra) descreve um ambiente AWS em Terraform, publicado por um
