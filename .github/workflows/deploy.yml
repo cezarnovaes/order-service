@@ -46,7 +46,7 @@ jobs:
             --format json --jq '.[0].verificationResult.statement.subject[0].digest.sha256')
           [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "No attestation from CI on main for $TAG"; exit 1; }
           echo "digest=sha256:$digest" >> "$GITHUB_OUTPUT"
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
