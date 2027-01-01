@@ -5,7 +5,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.2.0</version>
+        <version>4.2.1</version>
         <relativePath/>
     </parent>
     <groupId>com.cezar</groupId>
@@ -22,7 +22,7 @@
 
     <properties>
         <java.version>25</java.version>
-        <springdoc.version>3.2.1</springdoc.version>
+        <springdoc.version>3.3.1</springdoc.version>
         <archunit.version>1.5.1</archunit.version>
         <jacoco.version>0.8.16</jacoco.version>
     </properties>
@@ -34,12 +34,12 @@
             <dependency>
                 <groupId>at.yawk.lz4</groupId>
                 <artifactId>lz4-java</artifactId>
-                <version>1.11.4</version> <!-- CVE-2026-106451 -->
+                <version>1.17.1</version> <!-- CVE-2026-106451 -->
             </dependency>
             <dependency>
                 <groupId>org.xerial.snappy</groupId>
                 <artifactId>snappy-java</artifactId>
-                <version>1.1.10.12</version> <!-- CVE-2026-108106, CVE-2026-93451 -->
+                <version>1.1.10.13</version> <!-- CVE-2026-108106, CVE-2026-93451 -->
             </dependency>
         </dependencies>
     </dependencyManagement>
